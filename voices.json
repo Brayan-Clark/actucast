@@ -1,0 +1,19 @@
+{
+  "_info": "engine = elevenlabs | melo | piper. lang = fr (défaut), en..., ElevenLabs = toutes langues. Mets enabled=false pour retirer une voix du tirage au sort. ElevenLabs : remplace les voice_id par des voix françaises (./run.sh --list-elevenlabs-voices).",
+  "voices": [
+    {"engine": "elevenlabs", "name": "Sarah (EL, femme)",  "voice_id": "EXAVITQu4vr4xnAGDMEL", "enabled": true},
+    {"engine": "elevenlabs", "name": "George (EL, homme)", "voice_id": "JBFqnCBsd6RMkjVDRZzb", "enabled": true},
+
+    {"engine": "melo", "name": "Mélo (FR)",        "speed": 1.0,  "enabled": true},
+
+    {"engine": "piper", "name": "Siwis (femme)",   "model": "fr_FR-siwis-medium", "speaker": null, "enabled": true},
+    {"engine": "piper", "name": "Tom (homme)",     "model": "fr_FR-tom-medium",   "speaker": null, "enabled": true},
+    {"engine": "piper", "name": "Jessica (femme)", "model": "fr_FR-upmc-medium",  "speaker": 0,    "enabled": true},
+    {"engine": "piper", "name": "Pierre (homme)",  "model": "fr_FR-upmc-medium",  "speaker": 1,    "enabled": true},
+    {"engine": "piper", "name": "Lessac (EN, female)", "model": "en_US-lessac-medium", "speaker": null, "lang": "en", "enabled": true},
+    {"engine": "piper", "name": "Ryan (EN, male)",     "model": "en_US-ryan-medium",   "speaker": null, "lang": "en", "enabled": true},
+    {"engine": "piper", "name": "MLS #1 (exp.)",   "model": "fr_FR-mls-medium",   "speaker": 0,    "enabled": false},
+    {"engine": "piper", "name": "MLS #2 (exp.)",   "model": "fr_FR-mls-medium",   "speaker": 3,    "enabled": false},
+    {"engine": "piper", "name": "MLS #3 (exp.)",   "model": "fr_FR-mls-medium",   "speaker": 7,    "enabled": false}
+  ]
+}

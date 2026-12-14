@@ -1,0 +1,532 @@
+"""Interface web locale de Actucast (http://127.0.0.1:7860), accessible uniquement depuis ta machine."""
+import hashlib
+import json
+import os
+import queue
+import shutil
+import tempfile
+import threading
+import time
+import traceback
+import uuid
+import webbrowser
+
+from flask import Flask, abort, jsonify, request, send_file, send_from_directory
+
+from videoauto import ai_images, history, hyper, llm, news, project as proj, publish, render, theme, tts, voices
+from videoauto.audio import write_wav
+from videoauto.media import TRANSITIONS
+from videoauto.paths import ASSETS_DIR, CACHE_DIR, MEDIA_EXT, MUSIC_DIR, OUTPUT_DIR, ROOT
+
+STATIC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
+UPLOADS = os.path.join(CACHE_DIR, "web_uploads")
+MUSIC_EXT = (".mp3", ".wav", ".ogg", ".m4a", ".flac")
+os.makedirs(UPLOADS, exist_ok=True)
+
+app = Flask(__name__, static_folder=STATIC, static_url_path="/static")
+app.config["MAX_CONTENT_LENGTH"] = 1024 * 1024 * 1024  # 1 Go par envoi
+
+# ---------------------------------------------------------------- file d'attente des rendus
+
+JOBS, QUEUE = {}, queue.Queue()
+
+
+def run_job(job_id):
+    job = JOBS[job_id]
+    job.update(status="running", started=time.time())
+
+    def log(msg):
+        job["log"].append(str(msg))
+
+    def progress(frac, msg):
+        job["progress"], job["message"] = frac, msg
+
+    try:
+        job["result"] = job.pop("fn")(log, progress)
+        job["status"] = "done"
+    except Exception as e:  # noqa: BLE001 - l'erreur est renvoyée à l'interface
+        job.update(status="error", error=str(e))
+        log(traceback.format_exc(limit=3))
+    finally:
+        job["finished"] = time.time()
+
+
+def worker():
+    while True:
+        run_job(QUEUE.get())
+
+
+threading.Thread(target=worker, daemon=True).start()
+
+
+def submit(fn, parallel=False):
+    """fn(log, progress) -> résultat. Les rendus passent un par un ; parallel=True = tâche légère à part."""
+    job_id = uuid.uuid4().hex[:10]
+    JOBS[job_id] = {"id": job_id, "status": "queued", "progress": 0.0, "message": "En attente", "log": [],
+                    "fn": fn, "result": None, "error": None, "created": time.time()}
+    if parallel:
+        threading.Thread(target=run_job, args=(job_id,), daemon=True).start()
+    else:
+        QUEUE.put(job_id)
+    return job_id
+
+
+def render_fn(project, options):
+    def fn(log, progress):
+        p, opts = project, dict(options)
+        lang = opts.pop("translate", None)
+        if lang and lang != (p.get("lang") or "fr"):
+            progress(0.01, "Traduction")
+            cfg = proj.load_config()
+            p = news.translate_project(p, lang, (cfg.get("outro_title", "À demain !"),
+                                                 cfg.get("outro_subtitle", "Abonne-toi pour ne rien rater")),
+                                       writers=cfg.get("writers"), models=cfg.get("llm_models"), log=log)
+            opts["lang"] = lang
+        return render.render(p, opts, progress=progress, log=log)
+    return fn
+
+
+def enqueue(project, options):
+    return submit(render_fn(project, options))
+
+
+# ---------------------------------------------------------------- références de médias
+
+def ref_to_path(ref):
+    """upload:<nom> -> .cache/web_uploads/<nom> ; output:<chemin> -> output/<chemin> (sans sortir du dossier)."""
+    if not ref:
+        return None
+    kind, _, rel = ref.partition(":")
+    base = {"upload": UPLOADS, "output": OUTPUT_DIR}.get(kind)
+    if not base:
+        return None
+    path = os.path.realpath(os.path.join(base, rel))
+    if not path.startswith(os.path.realpath(base) + os.sep) or not os.path.exists(path):
+        return None
+    return path
+
+
+def ref_url(ref):
+    kind, _, rel = ref.partition(":")
+    return f"/media/{kind}/{rel}"
+
+
+def store_upload(src_path=None, file=None, name=None):
+    ext = os.path.splitext(name or (file.filename if file else src_path))[1].lower()
+    fname = uuid.uuid4().hex[:12] + ext
+    dest = os.path.join(UPLOADS, fname)
+    if file:
+        file.save(dest)
+    else:
+        shutil.copy2(src_path, dest)
+    ref = f"upload:{fname}"
+    return {"ref": ref, "url": ref_url(ref), "kind": "video" if proj.is_video(fname) else "image",
+            "name": name or (file.filename if file else os.path.basename(src_path))}
+
+
+def slides_to_ui(slides):
+    out = []
+    for s in slides:
+        media = store_upload(s["image"]) if s.get("image") and os.path.exists(s["image"]) else None
+        out.append({"text": s.get("text", ""), "title": s.get("title", ""), "duration": s.get("duration"),
+                    "image_prompt": s.get("image_prompt", ""), "media": media, "highlight": s.get("highlight", ""),
+                    "voice": s.get("voice") or "", "image_credit": s.get("image_credit"),
+                    "sources": s.get("sources") or []})
+    return out
+
+
+def project_ui(p, **extra):
+    return {"title": p.get("title", ""), "slides": slides_to_ui(p["slides"]), "hashtags": p.get("hashtags", []),
+            "hook": p.get("hook", ""), "youtube_title": p.get("youtube_title", ""), "sources": p.get("sources", []),
+            "description": p.get("description", ""), "lang": p.get("lang", ""), **extra}
+
+
+# ---------------------------------------------------------------- pages & fichiers
+
+@app.get("/")
+def index():
+    return send_from_directory(STATIC, "index.html")
+
+
+@app.get("/media/<kind>/<path:rel>")
+def media(kind, rel):
+    path = ref_to_path(f"{kind}:{rel}")
+    if not path:
+        abort(404)
+    return send_file(path, conditional=True)
+
+
+@app.get("/download/<path:rel>")
+def download(rel):
+    path = ref_to_path(f"output:{rel}")
+    if not path:
+        abort(404)
+    return send_file(path, as_attachment=True, download_name=rel.replace("/", "_"))
+
+
+# ---------------------------------------------------------------- API
+
+@app.get("/api/meta")
+def meta():
+    cfg = proj.load_config()
+    engines = tts.make_engines(cfg, os.path.join(CACHE_DIR, "web_tmp"))
+    themes = []
+    for t in theme.list_themes():
+        d = json.load(open(os.path.join(ROOT, "themes", f"{t}.json"), encoding="utf-8"))
+        themes.append({"key": t, "name": d["name"], "colors": [p[2] for p in d["palettes"]], "bg": d["palettes"][0][0]})
+    defaults = {**render.DEFAULTS, **{k: v for k, v in cfg.items() if not k.startswith("_")}}
+    return jsonify({
+        "defaults": defaults, "themes": themes, "transitions": TRANSITIONS, "voices": voices.catalog(engines),
+        "ai_images": ai_images.available(), "logo": os.path.exists(os.path.join(ASSETS_DIR, "logo.png")),
+        "elevenlabs_key": bool(engines["elevenlabs"].key),
+        "hyperframes": dict(zip(("ok", "reason"), hyper.available())),
+        "writers": llm.status(cfg),
+        "topics": news.list_topics(), "youtube": publish.status(),
+        "music": sorted(f for f in os.listdir(MUSIC_DIR) if f.lower().endswith(MUSIC_EXT))
+        if os.path.isdir(MUSIC_DIR) else [],
+    })
+
+
+@app.post("/api/upload")
+def upload():
+    files = request.files.getlist("files")
+    out = []
+    for f in files:
+        if f.filename and f.filename.lower().endswith(MEDIA_EXT):
+            out.append(store_upload(file=f))
+    return jsonify(out)
+
+
+@app.post("/api/import")
+def import_project():
+    """Importe un script.json / texte.txt (collé ou envoyé). Les images citées sont cherchées dans le projet."""
+    f = request.files.get("file")
+    text = request.form.get("text", "")
+    if f:
+        text = f.read().decode("utf-8", errors="replace")
+        name = f.filename
+    else:
+        name = "colle.json" if text.strip()[:1] in "[{" else "colle.txt"
+    if not text.strip():
+        return jsonify({"error": "Rien à importer"}), 400
+    suffix = ".json" if name.lower().endswith(".json") else ".txt"
+    with tempfile.NamedTemporaryFile("w", suffix=suffix, dir=ROOT, delete=False, encoding="utf-8") as tmp:
+        tmp.write(text)
+    try:
+        p = proj.load(tmp.name)
+    except (ValueError, json.JSONDecodeError) as e:
+        return jsonify({"error": f"Fichier illisible : {e}"}), 400
+    finally:
+        os.unlink(tmp.name)
+    missing = [s["image"] for s in p["slides"] if s.get("image") and not os.path.exists(s["image"])]
+    return jsonify(project_ui(p, missing=[os.path.relpath(m, ROOT) for m in missing]))
+
+
+@app.get("/api/project-script")
+def project_script():
+    """Charge le script.json du dossier du projet (celui de ta tâche de 8h)."""
+    path = os.path.join(ROOT, "script.json")
+    if not os.path.exists(path):
+        return jsonify({"error": "script.json introuvable"}), 404
+    return jsonify(project_ui(proj.load(path)))
+
+
+def build_project(data):
+    slides = []
+    for s in data.get("slides", []):
+        media_path = ref_to_path((s.get("media") or {}).get("ref"))
+        slides.append({"text": (s.get("text") or "").strip(), "title": (s.get("title") or "").strip(),
+                       "image": media_path, "image_prompt": (s.get("image_prompt") or "").strip(),
+                       "duration": float(s["duration"]) if s.get("duration") not in (None, "", 0) else None,
+                       "highlight": (s.get("highlight") or "").strip(), "voice": (s.get("voice") or "").strip() or None,
+                       "image_credit": s.get("image_credit") if media_path else None,
+                       "sources": s.get("sources") or []})
+    if not slides:
+        raise ValueError("Ajoute au moins un slide")
+    tags = data.get("hashtags") or []
+    if isinstance(tags, str):
+        tags = [t if t.startswith("#") else "#" + t for t in tags.replace(",", " ").split()]
+    return {"title": (data.get("title") or "").strip(), "slides": slides, "options": {}, "hashtags": tags,
+            "description": data.get("description", ""), "name": data.get("name") or "web",
+            **{k: data[k] for k in ("hook", "youtube_title", "sources", "lang") if data.get(k)}}
+
+
+@app.post("/api/render")
+def api_render():
+    data = request.get_json(force=True)
+    try:
+        project = proj.validate(build_project(data))
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    return jsonify({"job": enqueue(project, data.get("options", {}))})
+
+
+@app.get("/api/jobs/<job_id>")
+def job_status(job_id):
+    job = JOBS.get(job_id)
+    if not job:
+        abort(404)
+    pos = list(QUEUE.queue).index(job_id) + 1 if job["status"] == "queued" and job_id in QUEUE.queue else 0
+    return jsonify({k: job.get(k) for k in ("id", "status", "progress", "message", "error", "result")}
+                   | {"log": job["log"][-40:], "queue_position": pos})
+
+
+@app.get("/api/history")
+def api_history():
+    return jsonify(history.load())
+
+
+@app.delete("/api/history/<run_id>")
+def api_history_delete(run_id):
+    return jsonify({"ok": history.remove(run_id)})
+
+
+@app.get("/api/history/<run_id>/project")
+def api_history_project(run_id):
+    entry = history.find(run_id)
+    src = os.path.join(OUTPUT_DIR, run_id, "sources", "project.json")
+    if not entry or not os.path.exists(src):
+        abort(404)
+    return jsonify(project_ui(proj.load(src), options=entry.get("options", {})))
+
+
+@app.post("/api/redo/<run_id>")
+def api_redo(run_id):
+    entry = history.find(run_id)
+    src = os.path.join(OUTPUT_DIR, run_id, "sources", "project.json")
+    if not entry or not os.path.exists(src):
+        abort(404)
+    opts = dict(entry.get("options", {}))
+    opts["seed"] = entry["seed"]
+    opts.update({k: v for k, v in (request.get_json(silent=True) or {}).items() if v not in (None, "")})
+    return jsonify({"job": enqueue(proj.load(src), opts)})
+
+
+# ---------------------------------------------------------------- actu automatique
+
+@app.post("/api/news")
+def api_news():
+    d = request.get_json(force=True) or {}
+    if not d.get("topic") and not (d.get("subject") or "").strip():
+        return jsonify({"error": "Choisis un thème ou écris un sujet"}), 400
+    cfg = proj.load_config()
+    ncfg = cfg.get("news", {})
+    options = d.get("options") or {}
+
+    def fn(log, progress):
+        progress(0.02, "Recherche des dernières nouvelles")
+        path = news.build(None if d.get("subject") else d["topic"], subject=(d.get("subject") or "").strip() or None,
+                          hours=int(d.get("hours") or ncfg.get("hours", 48)), stories=d.get("stories") or None,
+                          lang=d.get("lang") or "fr", images=d.get("images") or ncfg.get("images", "source"),
+                          emotions="elevenlabs" in (cfg.get("engines") or [])[:1],
+                          search=ncfg.get("search", "auto") if d.get("search", True) else "off",
+                          writers=cfg.get("writers"), models=cfg.get("llm_models"), log=log)
+        p = proj.load(path)
+        if not d.get("auto"):
+            return {"project": project_ui(p), "script": os.path.relpath(path, ROOT)}
+        progress(0.1, "Script prêt, fabrication de la vidéo")
+        entry = render.render(p, options, progress=lambda f, m: progress(0.1 + 0.85 * f, m), log=log)
+        if d.get("publish") and not entry.get("preview"):
+            progress(0.96, "Publication YouTube")
+            entry["published"] = publish.publish_entry(entry["id"], privacy=d.get("privacy") or
+                                                       cfg.get("publish", {}).get("privacy", "unlisted"), log=log)
+        return entry
+
+    return jsonify({"job": submit(fn)})
+
+
+# ---------------------------------------------------------------- YouTube
+
+@app.get("/api/youtube")
+def api_youtube():
+    return jsonify(publish.status())
+
+
+@app.post("/api/youtube/client")
+def api_youtube_client():
+    f = request.files.get("file")
+    if not f:
+        abort(400)
+    try:
+        publish.save_client(f.read().decode("utf-8", errors="replace"))
+    except (ValueError, publish.PublishError) as e:
+        return jsonify({"error": str(e)}), 400
+    return jsonify(publish.status())
+
+
+@app.post("/api/youtube/login")
+def api_youtube_login():
+    return jsonify({"job": submit(lambda log, progress: publish.login(log=log), parallel=True)})
+
+
+@app.post("/api/youtube/logout")
+def api_youtube_logout():
+    publish.logout()
+    return jsonify(publish.status())
+
+
+@app.post("/api/publish/<run_id>")
+def api_publish(run_id):
+    d = request.get_json(silent=True) or {}
+    cfg = proj.load_config().get("publish", {})
+    return jsonify({"job": submit(lambda log, progress: publish.publish_entry(
+        run_id, privacy=d.get("privacy") or cfg.get("privacy", "unlisted"), shorts=cfg.get("shorts", True), log=log),
+        parallel=True)})
+
+
+# ---------------------------------------------------------------- IA rédactrices
+
+@app.post("/api/llm")
+def api_llm():
+    """Enregistre l'ordre des rédacteurs, les modèles et les clés API (dans .env)."""
+    d = request.get_json(force=True) or {}
+    cfg = proj.load_config()
+    known = llm.providers(cfg)
+    if isinstance(d.get("writers"), list):
+        cfg["writers"] = [w for w in d["writers"] if w in known]
+    models = dict(cfg.get("llm_models") or {})
+    for k, m in (d.get("models") or {}).items():
+        if k in known:
+            models[k] = (m or "").strip()
+    cfg["llm_models"] = {k: v for k, v in models.items() if v}
+    with open(os.path.join(ROOT, "config.json"), "w", encoding="utf-8") as f:
+        json.dump(cfg, f, ensure_ascii=False, indent=2)
+    keys = {known[k]["key_env"]: (v or "").strip() for k, v in (d.get("keys") or {}).items()
+            if k in known and known[k].get("key_env") and v is not None}
+    if keys:
+        set_env(keys)
+    return jsonify(llm.status())
+
+
+@app.get("/api/llm/models/<name>")
+def api_llm_models(name):
+    try:
+        return jsonify(llm.list_models(name))
+    except llm.LLMError as e:
+        return jsonify({"error": str(e)}), 400
+
+
+def set_env(values):
+    """Met à jour .env (droits 600) et l'environnement du serveur. Valeur vide = supprimer."""
+    env = os.path.join(ROOT, ".env")
+    lines = [ln for ln in open(env, encoding="utf-8").read().splitlines()
+             if ln.split("=", 1)[0].strip() not in values] if os.path.exists(env) else []
+    lines += [f"{k}={v}" for k, v in values.items() if v]
+    with open(env, "w", encoding="utf-8") as f:
+        f.write("\n".join(lines) + "\n")
+    os.chmod(env, 0o600)
+    for k, v in values.items():
+        if v:
+            os.environ[k] = v
+        else:
+            os.environ.pop(k, None)
+
+
+PREVIEW_LOCK = threading.Lock()
+
+
+@app.post("/api/preview-voice")
+def preview_voice():
+    name = (request.get_json(force=True) or {}).get("name", "")
+    voice = next((v for v in voices.load_voices() if v["name"] == name), None)
+    if not voice:
+        abort(404)
+    who = voice["name"].split(" (")[0]
+    text = (f"[excited] Bonjour, je suis {who} ! [laughs] Voici votre résumé tech et IA du jour."
+            if voice["engine"] == "elevenlabs" else f"Bonjour, je suis {who}. Voici votre résumé tech et IA du jour.")
+    digest = hashlib.md5(json.dumps(voice, sort_keys=True).encode()).hexdigest()[:12]
+    out = os.path.join(CACHE_DIR, "previews", f"{voice['engine']}_{digest}.wav")
+    if not os.path.exists(out):
+        with PREVIEW_LOCK:
+            engines = tts.make_engines(proj.load_config(), os.path.join(CACHE_DIR, "web_tmp"))
+            try:
+                engine = engines[voice["engine"]]
+                ok, why = engine.available()
+                if not ok:
+                    return jsonify({"error": why}), 400
+                pcm, _ = engine.synth(voice, text)
+            except Exception as e:  # noqa: BLE001
+                return jsonify({"error": str(e)}), 500
+            finally:
+                for e in engines.values():
+                    e.close()
+            os.makedirs(os.path.dirname(out), exist_ok=True)
+            write_wav(out, pcm)
+    return send_file(out, mimetype="audio/wav")
+
+
+@app.post("/api/logo")
+def logo_upload():
+    f = request.files.get("file")
+    if not f:
+        abort(400)
+    from PIL import Image
+    os.makedirs(ASSETS_DIR, exist_ok=True)
+    Image.open(f.stream).convert("RGBA").save(os.path.join(ASSETS_DIR, "logo.png"))
+    return jsonify({"ok": True})
+
+
+@app.delete("/api/logo")
+def logo_delete():
+    path = os.path.join(ASSETS_DIR, "logo.png")
+    if os.path.exists(path):
+        os.remove(path)
+    return jsonify({"ok": True})
+
+
+@app.get("/api/logo")
+def logo_get():
+    path = os.path.join(ASSETS_DIR, "logo.png")
+    if not os.path.exists(path):
+        abort(404)
+    return send_file(path, max_age=0)
+
+
+@app.post("/api/music")
+def music_upload():
+    os.makedirs(MUSIC_DIR, exist_ok=True)
+    for f in request.files.getlist("files"):
+        name = os.path.basename(f.filename or "")
+        if name.lower().endswith(MUSIC_EXT):
+            f.save(os.path.join(MUSIC_DIR, name))
+    return jsonify({"ok": True})
+
+
+@app.delete("/api/music/<name>")
+def music_delete(name):
+    path = os.path.join(MUSIC_DIR, os.path.basename(name))
+    if os.path.exists(path):
+        os.remove(path)
+    return jsonify({"ok": True})
+
+
+@app.get("/api/music/<name>")
+def music_get(name):
+    path = os.path.join(MUSIC_DIR, os.path.basename(name))
+    if not os.path.exists(path):
+        abort(404)
+    return send_file(path)
+
+
+@app.post("/api/elevenlabs-key")
+def elevenlabs_key():
+    key = ((request.get_json(force=True) or {}).get("key") or "").strip()
+    env = os.path.join(ROOT, ".env")
+    lines = [ln for ln in open(env, encoding="utf-8").read().splitlines()
+             if not ln.startswith("ELEVENLABS_API_KEY=")] if os.path.exists(env) else []
+    lines.append(f"ELEVENLABS_API_KEY={key}")
+    with open(env, "w", encoding="utf-8") as f:
+        f.write("\n".join(lines) + "\n")
+    os.chmod(env, 0o600)
+    os.environ["ELEVENLABS_API_KEY"] = key
+    if not key:
+        os.environ.pop("ELEVENLABS_API_KEY", None)
+    return jsonify({"ok": True})
+
+
+def serve(port=7860, open_browser=True):
+    url = f"http://127.0.0.1:{port}"
+    print(f"🌐 Interface : {url}  (Ctrl+C pour arrêter)")
+    if open_browser:
+        threading.Timer(1.2, lambda: webbrowser.open(url)).start()
+    app.run(host="127.0.0.1", port=port, debug=False, threaded=True)

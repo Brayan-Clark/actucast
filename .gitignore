@@ -1,0 +1,34 @@
+# --- environnements et dépendances (recréés par ./setup.sh)
+.venv/
+.venv-melo/
+.python/
+.hyperframes/node_modules/
+__pycache__/
+*.pyc
+
+# --- secrets : ne JAMAIS publier
+.env
+.secrets/
+
+# --- fichiers produits / caches
+output/
+temp/
+.cache/
+news/
+inbox/done/*
+inbox/failed/*
+!inbox/done/.gitkeep
+!inbox/failed/.gitkeep
+
+# --- modèles de voix (téléchargés par ./setup.sh, ~400 Mo)
+voices/*.onnx
+voices/*.onnx.json
+
+# --- contenus personnels (logo, musiques : vérifie leurs droits avant de les publier)
+assets/logo.png
+music/*
+!music/.gitkeep
+
+# --- système
+.DS_Store
+*.swp

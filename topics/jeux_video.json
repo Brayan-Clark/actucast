@@ -1,0 +1,15 @@
+{
+  "name": "Jeux vidéo",
+  "title": "L'actu Jeux Vidéo",
+  "description": "Sorties, annonces, mises à jour et rumeurs confirmées du jeu vidéo.",
+  "keywords": ["jeu", "PlayStation", "Xbox", "Nintendo", "Switch", "PC", "Steam", "trailer", "sortie", "DLC"],
+  "feeds": [
+    "https://www.jeuxvideo.com/rss/rss.xml",
+    "https://www.gamekult.com/feed.xml",
+    "https://www.journaldugeek.com/feed/"
+  ],
+  "hashtags": ["#jeuxvideo", "#gaming", "#actu"],
+  "theme": "neon",
+  "stories": 3,
+  "tone": "enthousiaste, rythmé, vocabulaire de joueur sans jargon excessif"
+}

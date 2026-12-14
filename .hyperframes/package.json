@@ -1,0 +1,9 @@
+{
+  "name": "actucast-hyperframes",
+  "private": true,
+  "description": "Rendu HyperFrames de Actucast (https://github.com/heygen-com/hyperframes, Apache 2.0)",
+  "dependencies": {
+    "gsap": "^3.13.0",
+    "hyperframes": "0.10.43"
+  }
+}

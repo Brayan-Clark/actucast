@@ -1,0 +1,15 @@
+{
+  "name": "Néon",
+  "font": "Ubuntu",
+  "palettes": [
+    ["#05010F", "#1A0333", "#FF2BD6"],
+    ["#00040D", "#001F33", "#00F0FF"],
+    ["#0A0010", "#2B0040", "#B6FF00"]
+  ],
+  "card_text": "#FFFFFF",
+  "card_subtext": "#F0D0FF",
+  "grid": true, "dots": true, "glow": 90,
+  "sub_text": "#FFFFFF",
+  "sub_box": "#12001F", "sub_box_opacity": 0.75,
+  "highlight": "#00F0FF"
+}

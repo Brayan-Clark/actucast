@@ -1,0 +1,527 @@
+"""Actu automatique : thème -> recherche des dernières nouvelles -> script.json + images -> (vidéo).
+
+1. Collecte : flux RSS des sites du thème (topics/<thème>.json), articles des dernières N heures.
+2. Tri : mots-clés du thème + récence + « sujet repris par plusieurs sites » = sujet important.
+3. Lecture : texte et image principale des meilleurs articles.
+4. (optionnel) Recherche Google via Gemini, si le quota de la clé le permet.
+5. Écriture du script par Gemini, uniquement à partir des faits trouvés, avec les sources citées.
+   Sans Gemini : script simple fait à partir des résumés des articles.
+6. Images : image de l'article source (ou image IA, ou fond du thème).
+"""
+import datetime
+import email.utils
+import hashlib
+import html
+import json
+import os
+import re
+import urllib.parse
+import urllib.request
+import xml.etree.ElementTree as ET
+from concurrent.futures import ThreadPoolExecutor
+from html.parser import HTMLParser
+
+from . import llm
+from .paths import ROOT
+
+TOPICS_DIR = os.path.join(ROOT, "topics")
+NEWS_DIR = os.path.join(ROOT, "news")
+UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130 Safari/537.36"
+STOP = set("""le la les un une des du de d l à au aux et ou en dans sur pour par avec sans ce cette ces son sa ses
+leur leurs qui que quoi dont est sont a ont été être fait plus moins très pas ne se s y il elle ils elles on nous vous
+the a an of to in on for and or with is are be by at from as its it this that new nouveau nouvelle comment pourquoi
+voici tout tous toute vos votre notre nos mais aussi encore après avant entre quand""".split())
+
+
+# ---------------------------------------------------------------- thèmes
+
+def list_topics():
+    out = []
+    for f in sorted(os.listdir(TOPICS_DIR)) if os.path.isdir(TOPICS_DIR) else []:
+        if f.endswith(".json"):
+            d = json.load(open(os.path.join(TOPICS_DIR, f), encoding="utf-8"))
+            out.append({"key": f[:-5], "name": d.get("name", f[:-5]), "description": d.get("description", ""),
+                        "feeds": len(d.get("feeds", [])), "theme": d.get("theme")})
+    return out
+
+
+def load_topic(key):
+    path = os.path.join(TOPICS_DIR, f"{key}.json")
+    if not os.path.exists(path):
+        keys = ", ".join(t["key"] for t in list_topics())
+        raise ValueError(f"Thème d'actu inconnu : {key} (disponibles : {keys})")
+    d = json.load(open(path, encoding="utf-8"))
+    d["key"] = key
+    return d
+
+
+def custom_topic(subject):
+    """Sujet libre (« la Formule 1 ») : pas de flux RSS dédiés -> Google Actualités + recherche Gemini."""
+    q = urllib.parse.quote(subject)
+    return {"key": re.sub(r"[^\w]+", "_", subject.lower()).strip("_")[:30] or "sujet", "name": subject,
+            "title": f"L'actu : {subject}", "description": f"Les dernières nouvelles sur : {subject}",
+            "keywords": [w for w in re.findall(r"\w+", subject.lower()) if w not in STOP],
+            "feeds": [f"https://news.google.com/rss/search?q={q}+when:2d&hl=fr&gl=FR&ceid=FR:fr",
+                      f"https://www.bing.com/news/search?q={q}&format=rss&setlang=fr&cc=FR"],
+            "hashtags": ["#" + re.sub(r"\W", "", subject.title()), "#actu"], "stories": 3,
+            "tone": "clair et dynamique, tutoiement", "custom": True}
+
+
+# ---------------------------------------------------------------- réseau
+
+def http_get(url, timeout=15, limit=3_000_000):
+    req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept-Language": "fr,en;q=0.8"})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        data = r.read(limit)
+        charset = r.headers.get_content_charset() or "utf-8"
+        return data, charset, r.geturl()
+
+
+def strip_html(text):
+    text = re.sub(r"<(script|style)[^>]*>.*?</\1>", " ", text or "", flags=re.S | re.I)
+    text = re.sub(r"<[^>]+>", " ", text)
+    return re.sub(r"\s+", " ", html.unescape(text)).strip()
+
+
+# ---------------------------------------------------------------- flux RSS / Atom
+
+def _local(tag):
+    return tag.rsplit("}", 1)[-1].lower()
+
+
+def _parse_date(s):
+    if not s:
+        return None
+    s = s.strip()
+    try:
+        d = email.utils.parsedate_to_datetime(s)
+    except (TypeError, ValueError, IndexError):
+        try:
+            d = datetime.datetime.fromisoformat(s.replace("Z", "+00:00"))
+        except ValueError:
+            return None
+    if d.tzinfo is None:
+        d = d.replace(tzinfo=datetime.timezone.utc)
+    return d
+
+
+def parse_feed(data, feed_url):
+    root = ET.fromstring(data)
+    channel_title = ""
+    for el in root.iter():
+        if _local(el.tag) == "title" and el.text:
+            channel_title = el.text.strip()
+            break
+    host = urllib.parse.urlparse(feed_url).netloc.replace("www.", "")
+    if channel_title.lower().strip(" :-") in ("actualités", "actualites", "news", "rss", "feed", "toutes les actualités", ""):
+        channel_title = host
+    items = []
+    for it in root.iter():
+        if _local(it.tag) not in ("item", "entry"):
+            continue
+        a = {"title": "", "link": "", "date": None, "summary": "", "image": None,
+             "source": channel_title or host, "host": host}
+        for ch in it:
+            name, text = _local(ch.tag), (ch.text or "").strip()
+            if name == "title":
+                a["title"] = strip_html(text)
+            elif name == "link":
+                href = ch.get("href")
+                if href and ch.get("rel", "alternate") == "alternate":
+                    a["link"] = href
+                elif text and not a["link"]:
+                    a["link"] = text
+            elif name in ("pubdate", "published", "updated", "date") and not a["date"]:
+                a["date"] = _parse_date(text)
+            elif name in ("description", "summary", "encoded", "content") and len(text) > len(a["summary"]):
+                if not a["image"]:
+                    m = re.search(r"<img[^>]+src=[\"']([^\"']+)", html.unescape(text))
+                    a["image"] = m.group(1) if m else None
+                a["summary"] = strip_html(text)[:700]
+            elif name in ("content", "thumbnail") and ch.get("url") and not a["image"]:
+                if (ch.get("medium") or ch.get("type") or "image").startswith("image") or name == "thumbnail":
+                    a["image"] = ch.get("url")
+            elif name == "enclosure" and (ch.get("type") or "").startswith("image") and not a["image"]:
+                a["image"] = ch.get("url")
+            elif name == "source" and text:  # Google / Bing Actualités : vrai nom du site
+                a["source"] = html.unescape(text)
+            elif name == "image" and text and not a["image"]:  # Bing : <News:Image>
+                a["image"] = html.unescape(text)
+        if "bing.com" in host:  # Bing Actualités : lien de redirection -> vrai lien ; image relative
+            real = urllib.parse.parse_qs(urllib.parse.urlparse(a["link"]).query).get("url")
+            if real:
+                a["link"] = real[0]
+            if a["image"] and a["image"].startswith("/"):
+                a["image"] = "https://www.bing.com" + a["image"] + "&w=1200"
+            a["host"] = urllib.parse.urlparse(a["link"]).netloc.replace("www.", "")
+        if a["title"] and a["link"]:
+            items.append(a)
+    return items
+
+
+def fetch_feed(url, log=print):
+    try:
+        data, _, _ = http_get(url)
+        return parse_feed(data, url)
+    except Exception as e:  # noqa: BLE001 - un flux en panne ne bloque pas les autres
+        log(f"   ⚠️  flux illisible ({urllib.parse.urlparse(url).netloc}) : {str(e)[:80]}")
+        return []
+
+
+# ---------------------------------------------------------------- tri
+
+def words(text):
+    return {w for w in re.findall(r"[a-zà-ÿ0-9]+", text.lower()) if len(w) > 2 and w not in STOP}
+
+
+def cluster(articles, ignore=frozenset()):
+    """Regroupe les articles qui parlent du même sujet (mots du titre en commun, hors mots du thème)."""
+    groups = []
+    for a in articles:
+        title = re.sub(r"\s+-\s+[^-]{2,40}$", "", a["title"])  # « Titre - Nom du site » (Google Actualités)
+        wa = words(title) - ignore
+        for g in groups:
+            wg = g["words"]
+            if wa and wg and len(wa & wg) / min(len(wa), len(wg)) >= 0.5:
+                g["items"].append(a)
+                g["words"] = wg | wa
+                break
+        else:
+            groups.append({"items": [a], "words": set(wa)})
+    return groups
+
+
+def score_group(g, keywords, now):
+    kw = [k.lower() for k in keywords]
+    text = " ".join(a["title"] + " " + a["summary"][:200] for a in g["items"]).lower()
+    hits = sum(1 for k in kw if re.search(r"(?<!\w)" + re.escape(k) + r"(?!\w)", text))
+    newest = max(a["date"] for a in g["items"])
+    age_h = (now - newest).total_seconds() / 3600
+    sources = len({a["source"] for a in g["items"]})
+    return 3 * min(hits, 4) + 4 * min(sources - 1, 4) + max(0.0, 6 - age_h / 8) + (1 if any(a["image"] for a in g["items"]) else 0)
+
+
+def collect(topic, hours=48, log=print):
+    log(f"🔎 Recherche « {topic['name']} » dans {len(topic['feeds'])} sources (dernières {hours} h)")
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        lists = list(pool.map(lambda u: fetch_feed(u, log), topic["feeds"]))
+    now = datetime.datetime.now(datetime.timezone.utc)
+    seen, arts = set(), []
+    for lst in lists:
+        for a in lst:
+            if not a["date"] or (now - a["date"]).total_seconds() > hours * 3600 or a["date"] > now + datetime.timedelta(hours=2):
+                continue
+            key = re.sub(r"\W+", "", a["title"].lower())[:80]
+            if key in seen or a["link"] in seen:
+                continue
+            seen.update({key, a["link"]})
+            arts.append(a)
+    ignore = frozenset(w for k in topic.get("keywords", []) for w in words(k)) if topic.get("custom") else frozenset()
+    groups = cluster(sorted(arts, key=lambda a: a["date"], reverse=True), ignore)
+    for g in groups:
+        g["score"] = score_group(g, topic.get("keywords", []), now)
+    groups.sort(key=lambda g: g["score"], reverse=True)
+    log(f"   {len(arts)} articles récents, {len(groups)} sujets différents")
+    return groups
+
+
+# ---------------------------------------------------------------- lecture des articles
+
+JUNK = re.compile(r"cookie|newsletter|abonnez-vous|inscrivez-vous|tous droits réservés|publicité|javascript|"
+                  r"votre navigateur|consentement|partenaires|subscribe|sign up|all rights reserved", re.I)
+
+
+class _ArticleParser(HTMLParser):
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.paras, self.meta, self._in_p, self._skip, self._buf = [], {}, 0, 0, []
+
+    def handle_starttag(self, tag, attrs):
+        a = dict(attrs)
+        if tag == "meta":
+            k = (a.get("property") or a.get("name") or "").lower()
+            if k in ("og:image", "twitter:image", "og:description", "description", "og:title") and a.get("content"):
+                self.meta.setdefault(k, a["content"])
+        elif tag in ("script", "style", "nav", "footer", "aside", "form"):
+            self._skip += 1
+        elif tag == "p" and not self._skip:
+            self._in_p += 1
+            self._buf = []
+
+    def handle_endtag(self, tag):
+        if tag in ("script", "style", "nav", "footer", "aside", "form") and self._skip:
+            self._skip -= 1
+        elif tag == "p" and self._in_p:
+            self._in_p -= 1
+            t = re.sub(r"\s+", " ", "".join(self._buf)).strip()
+            if len(t) > 60 and not JUNK.search(t):
+                self.paras.append(t)
+
+    def handle_data(self, data):
+        if self._in_p and not self._skip:
+            self._buf.append(data)
+
+
+def read_article(a, max_chars=2500):
+    """Ajoute le texte de l'article et son image principale (og:image)."""
+    if "google.com" in urllib.parse.urlparse(a["link"]).netloc:
+        return a  # liens Google Actualités : redirection non lisible, on garde le résumé
+    try:
+        data, charset, final = http_get(a["link"], timeout=12)
+        p = _ArticleParser()
+        p.feed(data.decode(charset, errors="replace"))
+        text = " ".join(p.paras)
+        if len(text) > len(a["summary"]):
+            a["text"] = text[:max_chars]
+        img = p.meta.get("og:image") or p.meta.get("twitter:image")
+        if img:
+            a["image"] = urllib.parse.urljoin(final, img)
+    except Exception:  # noqa: BLE001 - article illisible : on garde le résumé du flux
+        pass
+    return a
+
+
+def download_image(url, dest_dir, min_width=500):
+    if not url:
+        return None
+    try:
+        data, _, _ = http_get(url, timeout=15, limit=12_000_000)
+        from io import BytesIO
+
+        from PIL import Image
+        img = Image.open(BytesIO(data))
+        if img.width < min_width:
+            return None
+        img = img.convert("RGB")
+        if img.width > 2400:
+            img = img.resize((2400, round(img.height * 2400 / img.width)), Image.LANCZOS)
+        os.makedirs(dest_dir, exist_ok=True)
+        path = os.path.join(dest_dir, hashlib.sha1(url.encode()).hexdigest()[:12] + ".jpg")
+        img.save(path, quality=90)
+        return path
+    except Exception:  # noqa: BLE001
+        return None
+
+
+# ---------------------------------------------------------------- écriture du script
+
+SCRIPT_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "youtube_title": {"type": "string"},
+        "hook": {"type": "string"},
+        "summary": {"type": "string"},
+        "hashtags": {"type": "array", "items": {"type": "string"}},
+        "slides": {"type": "array", "items": {
+            "type": "object",
+            "properties": {
+                "title": {"type": "string"},
+                "text": {"type": "string"},
+                "sources": {"type": "array", "items": {"type": "integer"}},
+                "highlight": {"type": "string"},
+                "image_prompt": {"type": "string"},
+            },
+            "required": ["title", "text", "sources"],
+        }},
+    },
+    "required": ["youtube_title", "hook", "slides", "hashtags"],
+}
+
+LANG_NAMES = {"fr": "français", "en": "anglais", "es": "espagnol", "de": "allemand", "it": "italien", "pt": "portugais"}
+
+
+def build_prompt(topic, stories, web_notes, n_stories, lang, emotions, date_txt):
+    lines = []
+    for i, a in enumerate(stories, 1):
+        body = a.get("text") or a["summary"]
+        lines.append(f"[{i}] {a['source']} — {a['date']:%d/%m %Hh%M} — {a['title']}\n{body}\n")
+    web = f"\nCompléments d'une recherche web (à utiliser seulement s'ils concordent) :\n{web_notes}\n" if web_notes else ""
+    emo = ("Tu peux ajouter 1 balise d'émotion par slide au maximum, parmi [excited] [laughs] [curious] "
+           "[surprised] [sighs], au début d'une phrase." if emotions else "N'ajoute aucune balise entre crochets.")
+    return f"""Nous sommes le {date_txt}. Écris le script d'une vidéo d'actualité « {topic['title']} » en {LANG_NAMES.get(lang, lang)}.
+Thème : {topic.get('description', topic['name'])}
+Ton : {topic.get('tone', 'clair et dynamique')}.
+
+ARTICLES (numérotés) :
+{chr(10).join(lines)}{web}
+RÈGLES :
+- Choisis les {n_stories} sujets les plus importants et intéressants pour ce thème (évite les promos, bons plans, tests de produits).
+- Uniquement des faits présents dans les articles. N'invente aucun chiffre, date ou nom. En cas de doute, reste général.
+- Structure : 1 slide d'introduction qui annonce les sujets, puis 1 à 2 slides par sujet, puis 1 slide de conclusion courte qui dit au revoir.
+- Chaque slide : "title" court (4 mots max, sans emoji), "text" = narration lue à voix haute (40 à 110 mots), "sources" = numéros des articles utilisés.
+- La narration sera lue par une synthèse vocale : écris les nombres, pourcentages et sigles difficiles en toutes lettres
+  (ex. « trente pour cent », « GPT six point trois », « deux mille vingt-six »). Pas de listes, pas de parenthèses, pas d'URL.
+- Pour chaque sujet, explique ce que c'est, pourquoi ça compte, et un exemple concret pour le spectateur.
+- "highlight" : le chiffre ou mot-clé fort du slide en version courte et écrite (ex. « 67,3 % », « 24 h », « 8K »), sinon "".
+- "image_prompt" : description en anglais d'une illustration sans texte pour ce slide.
+- "hook" : phrase d'accroche de 4 à 9 mots pour les 2 premières secondes (TikTok), qui donne envie de rester.
+- "youtube_title" : titre YouTube accrocheur mais honnête (70 caractères max).
+- "summary" : une phrase qui résume la vidéo. "hashtags" : 3 à 6 hashtags.
+- {emo}"""
+
+
+def fallback_script(topic, groups, n_stories):
+    """Sans Gemini : un slide par sujet, avec le résumé du flux (moins naturel, mais réel)."""
+    slides = [{"title": "Au programme", "text": "Bonjour ! Voici les dernières nouvelles. " +
+               " ".join(f"{['Premier', 'Deuxième', 'Troisième', 'Quatrième', 'Cinquième'][i]} sujet : {g['items'][0]['title']}."
+                        for i, g in enumerate(groups[:n_stories])), "sources": []}]
+    for i, g in enumerate(groups[:n_stories], 1):
+        a = g["items"][0]
+        text = re.split(r"(?<=[.!?])\s+", (a.get("text") or a["summary"]))
+        body = ""
+        for s in text:
+            if len(body) + len(s) > 450:
+                break
+            body += " " + s
+        slides.append({"title": " ".join(a["title"].split()[:4]), "text": (a["title"] + ". " + body).strip(),
+                       "sources": [i]})
+    slides.append({"title": "À demain", "text": "C'est tout pour aujourd'hui. Les liens sont dans la description. À demain !",
+                   "sources": []})
+    return {"youtube_title": topic["title"], "hook": groups[0]["items"][0]["title"][:60] if groups else "",
+            "summary": "", "hashtags": topic.get("hashtags", []), "slides": slides}
+
+
+def build(topic_key=None, *, subject=None, hours=48, stories=None, lang="fr", images="source", emotions=False,
+          search="auto", writers=None, models=None, out_dir=None, log=print):
+    """Fait tout jusqu'au script.json. Renvoie le chemin du script.json créé."""
+    topic = custom_topic(subject) if subject else load_topic(topic_key)
+    n_stories = int(stories or topic.get("stories", 3))
+    groups = collect(topic, hours, log)
+    if not groups and subject:
+        log("   aucun article : on élargit à 7 jours")
+        groups = collect(topic, 24 * 7, log)
+    if not groups:
+        raise RuntimeError("Aucun article récent trouvé pour ce thème. Essaie une durée plus longue (ex. 72 h).")
+
+    # les meilleurs sujets, et pour chacun l'article principal (+ 1 autre source si possible)
+    candidates = groups[:max(8, n_stories * 3)]
+    stories_list = []
+    for g in candidates:  # article principal du sujet : de préférence un lien lisible (pas une redirection Google)
+        readable = [a for a in g["items"] if "news.google." not in a["link"]]
+        stories_list.append((readable or g["items"])[0])
+    log(f"📰 Lecture de {len(stories_list)} articles")
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        stories_list = list(pool.map(read_article, stories_list))
+    for i, a in enumerate(stories_list[:6], 1):
+        log(f"   {i}. [{a['source']}] {a['title'][:90]}")
+
+    web_notes, web_links = None, []
+    if search in ("auto", True, "on") and llm.available(writers):
+        from .cards import date_fr as _d
+        web_notes, web_links = llm.web_search(
+            f"Nous sommes le {_d()}. Quelles sont les actualités les plus importantes des dernières {hours} heures "
+            f"sur : {topic.get('description', topic['name'])} ? Donne les faits précis (qui, quoi, quand, chiffres) "
+            "et l'URL de la source de chaque fait. Réponds en texte court, sans introduction.",
+            writers=writers, models=models, log=log)
+
+    today = datetime.date.today()
+    from .cards import date_fr
+    data, writer = None, "simple"
+    if llm.available(writers):
+        log("✍️  Écriture du script")
+        try:
+            data, writer = llm.call_json(
+                build_prompt(topic, stories_list, web_notes, n_stories, lang, emotions, date_fr(today)),
+                SCRIPT_SCHEMA, writers=writers, models=models, log=log)
+            log(f"   rédigé par {writer}")
+        except llm.LLMError as e:
+            log(f"   ⚠️  {e} → script simple fait à partir des résumés")
+    else:
+        log("   ⚠️  ni gemini-api ni Claude Code → script simple fait à partir des résumés")
+    if not data or not data.get("slides"):
+        writer = "simple"
+        data = fallback_script(topic, [{"items": [a]} for a in stories_list], n_stories)
+
+    # dossier du projet
+    stamp = datetime.datetime.now().strftime("%Y-%m-%d_%H%M")
+    out_dir = out_dir or os.path.join(NEWS_DIR, f"{stamp}_{topic['key']}")
+    img_dir = os.path.join(out_dir, "images")
+    os.makedirs(out_dir, exist_ok=True)
+
+    used, slides = [], []
+    for s in data["slides"]:
+        src_ids = [i for i in (s.get("sources") or []) if isinstance(i, int) and 1 <= i <= len(stories_list)]
+        for i in src_ids:
+            if i not in used:
+                used.append(i)
+        slide = {"title": (s.get("title") or "").strip(), "text": (s.get("text") or "").strip(),
+                 "highlight": (s.get("highlight") or "").strip(), "image_prompt": (s.get("image_prompt") or "").strip(),
+                 "sources": [stories_list[i - 1]["link"] for i in src_ids]}
+        if images == "source":
+            for i in src_ids:
+                path = download_image(stories_list[i - 1].get("image"), img_dir)
+                if path:
+                    slide["image"] = os.path.relpath(path, out_dir)
+                    slide["image_credit"] = stories_list[i - 1]["source"]
+                    break
+        slides.append(slide)
+    # l'intro reprend l'image du premier sujet
+    if images == "source" and slides and not slides[0].get("image"):
+        first = next((s for s in slides[1:] if s.get("image")), None)
+        if first:
+            slides[0]["image"], slides[0]["image_credit"] = first["image"], first.get("image_credit")
+
+    sources = [{"title": stories_list[i - 1]["title"], "url": stories_list[i - 1]["link"],
+                "source": stories_list[i - 1]["source"]} for i in used]
+    known = {s["url"] for s in sources}
+    sources += [{"title": w["title"], "url": w["url"], "source": "recherche web"}
+                for w in web_links[:5] if w["url"] not in known]
+    tags = [t if t.startswith("#") else "#" + t for t in (data.get("hashtags") or topic.get("hashtags", []))]
+    project = {
+        "title": topic["title"], "youtube_title": data.get("youtube_title") or topic["title"],
+        "hook": data.get("hook", ""), "description": data.get("summary", ""), "hashtags": tags[:6],
+        "name": topic["key"], "lang": lang, "topic": topic["key"], "sources": sources,
+        "options": {k: v for k, v in {"theme": topic.get("theme"), "ai_images": True if images == "ai" else None}.items() if v},
+        "generated": {"date": datetime.datetime.now().isoformat(timespec="seconds"), "hours": hours,
+                      "writer": writer},
+        "slides": slides,
+    }
+    path = os.path.join(out_dir, "script.json")
+    json.dump(project, open(path, "w", encoding="utf-8"), ensure_ascii=False, indent=2)
+    log(f"📝 Script : {os.path.relpath(path, ROOT)} ({len(slides)} slides, {len(sources)} sources)")
+    return path
+
+
+# ---------------------------------------------------------------- traduction d'un projet
+
+TRANSLATE_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "title": {"type": "string"}, "youtube_title": {"type": "string"}, "hook": {"type": "string"},
+        "description": {"type": "string"}, "outro_title": {"type": "string"}, "outro_subtitle": {"type": "string"},
+        "slides": {"type": "array", "items": {"type": "object", "properties": {
+            "title": {"type": "string"}, "text": {"type": "string"}, "highlight": {"type": "string"}},
+            "required": ["title", "text"]}},
+    },
+    "required": ["title", "slides"],
+}
+
+
+def translate_project(project, lang, outro=("À demain !", "Abonne-toi pour ne rien rater"), writers=None, models=None,
+                      log=print):
+    """Traduit textes, titres et accroche (les balises [émotion] sont gardées telles quelles)."""
+    src = {"title": project.get("title", ""), "youtube_title": project.get("youtube_title", ""),
+           "hook": project.get("hook", ""), "description": project.get("description", ""),
+           "outro_title": outro[0], "outro_subtitle": outro[1],
+           "slides": [{"title": s.get("title", ""), "text": s.get("text", ""), "highlight": s.get("highlight", "")}
+                      for s in project["slides"]]}
+    log(f"🌍 Traduction en {LANG_NAMES.get(lang, lang)} (Gemini)")
+    prompt = (f"Traduis ce script de vidéo en {LANG_NAMES.get(lang, lang)}, naturellement, comme un créateur natif. "
+              "Garde exactement le même nombre de slides et les balises entre crochets comme [excited] en anglais. "
+              "La narration est lue par une synthèse vocale : nombres et sigles en toutes lettres. "
+              "Les champs vides restent vides.\n\n" + json.dumps(src, ensure_ascii=False, indent=1))
+    out, _ = llm.call_json(prompt, TRANSLATE_SCHEMA, writers=writers, models=models, log=log)
+    if len(out.get("slides", [])) != len(project["slides"]):
+        raise llm.LLMError("la traduction n'a pas le même nombre de slides")
+    p = dict(project)
+    for k in ("title", "youtube_title", "hook", "description"):
+        if out.get(k):
+            p[k] = out[k]
+    p["slides"] = [dict(s, title=t.get("title", ""), text=t.get("text", ""), highlight=t.get("highlight", s.get("highlight", "")))
+                   for s, t in zip(project["slides"], out["slides"])]
+    p["lang"] = lang
+    opts = dict(p.get("options") or {})
+    opts.update({"outro_title": out.get("outro_title") or outro[0], "outro_subtitle": out.get("outro_subtitle") or outro[1]})
+    p["options"] = opts
+    p["name"] = f"{project.get('name') or 'video'}_{lang}"
+    return p

@@ -1,0 +1,17 @@
+{
+  "name": "Tech",
+  "font": "DejaVu Sans",
+  "palettes": [
+    ["#0F172A", "#1E1B4B", "#38BDF8"],
+    ["#0A0A14", "#280A3C", "#EC4899"],
+    ["#051923", "#0A3C46", "#2DD4BF"],
+    ["#141414", "#3C1E0A", "#FB923C"],
+    ["#0A1428", "#143C28", "#A3E635"]
+  ],
+  "card_text": "#FFFFFF",
+  "card_subtext": "#E6E6E6",
+  "grid": true, "dots": true, "glow": 50,
+  "sub_text": "#FFFFFF",
+  "sub_box": "#000000", "sub_box_opacity": 0.7,
+  "highlight": "#FACC15"
+}

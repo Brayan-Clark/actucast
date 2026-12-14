@@ -1,0 +1,15 @@
+{
+  "name": "Minimal",
+  "font": "Noto Sans",
+  "palettes": [
+    ["#FAFAFA", "#E5E7EB", "#111827"],
+    ["#FFFBF5", "#F5E6D3", "#B45309"],
+    ["#F8FAFC", "#E2E8F0", "#2563EB"]
+  ],
+  "card_text": "#111827",
+  "card_subtext": "#4B5563",
+  "grid": false, "dots": false, "glow": 0,
+  "sub_text": "#FFFFFF",
+  "sub_box": "#111827", "sub_box_opacity": 0.85,
+  "highlight": "#60A5FA"
+}

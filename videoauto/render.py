@@ -1,0 +1,406 @@
+"""Pipeline complet : projet -> voix/lecture -> musique -> vidéos (plusieurs formats) -> extras -> historique."""
+import concurrent.futures as cf
+import datetime
+import math
+import os
+import random
+import re
+import shutil
+import time
+
+import numpy as np
+
+from . import ai_images, audio, captions, cards, history, hyper, music, project as proj, tts, voices
+from .media import FPS, TRANSITIONS, assemble, probe_duration, render_card, render_slide
+from .paths import ASSETS_DIR, MUSIC_DIR, OUTPUT_DIR
+from .theme import Theme
+
+FORMATS = {"16:9": (16, 9), "9:16": (9, 16), "1:1": (1, 1)}
+FORMAT_SUFFIX = {"16:9": "16x9", "9:16": "9x16", "1:1": "1x1"}
+
+DEFAULTS = {
+    "mode": "voice",               # voice | read
+    "formats": ["16:9"],
+    "resolution": 720,             # côté court : 720 ou 1080
+    "theme": "tech",
+    "title": "Résumé Tech & IA",
+    "intro": True, "outro": True,
+    "outro_title": "À demain !", "outro_subtitle": "Abonne-toi pour ne rien rater",
+    "subtitles": True, "karaoke": True,
+    "text_style": "auto",          # auto | subtitle | center
+    "slide_titles": True,          # bandeau titre animé si le slide a un "title"
+    "ken_burns": True,
+    "transitions": "random",       # random | none | fade | slideleft | ...
+    "transition_duration": 0.5,
+    "music": True, "music_volume": 0.35, "transition_whoosh": True,
+    "progress_bar": False,
+    "logo": True,                  # assets/logo.png s'il existe
+    "loudness": -14,
+    "reading_speed": 15,           # caractères / seconde en mode lecture
+    "min_slide": 3.0,              # durée mini d'un slide en mode lecture / sans texte
+    "slide_tail": 0.6,
+    "ai_images": False, "ai_image_model": None,
+    "voice": None, "engine": None, "voice_mode": "per_video",
+    "engines": ["elevenlabs", "melo", "piper"],
+    "hashtags": ["#tech", "#IA"],
+    "workers": 4,
+    "seed": None,
+    "renderer": "ffmpeg",          # ffmpeg (rapide) | hyperframes (motion design, plus lent)
+    "hook": True,                  # 9:16 : l'intro affiche l'accroche du projet sur la 1re image
+    "highlights": True,            # chiffre clé animé (champ "highlight" d'un slide, rendu hyperframes)
+    "preview": False,              # aperçu rapide : 360p, 1er format, pas d'historique
+    "lang": None,                  # langue du projet (filtre les voix) ; défaut : celle du projet, sinon fr
+}
+INTRO_DUR, OUTRO_DUR = 4.0, 3.5
+
+
+def dims(fmt, res):
+    a, b = FORMATS[fmt]
+    if a >= b:
+        return int(round(res * a / b / 2) * 2), res
+    return res, int(round(res * b / a / 2) * 2)
+
+
+def merge_options(cfg, project, overrides):
+    opts = dict(DEFAULTS)
+    for src in (cfg, project.get("options") or {}, overrides or {}):
+        opts.update({k: v for k, v in src.items() if v is not None and not k.startswith("_")})
+    if project.get("title"):
+        opts["title"] = project["title"]
+    opts["lang"] = opts.get("lang") or project.get("lang") or "fr"
+    if isinstance(opts["formats"], str):
+        opts["formats"] = ["16:9", "9:16", "1:1"] if opts["formats"] == "all" else opts["formats"].split(",")
+    bad = [f for f in opts["formats"] if f not in FORMATS]
+    if bad:
+        raise ValueError(f"Format inconnu : {bad} (choix : 16:9, 9:16, 1:1, all)")
+    return opts
+
+
+def slugify(text):
+    s = re.sub(r"[^\w]+", "-", text.lower()).strip("-")
+    return s[:40] or "video"
+
+
+def frames(seconds):
+    return max(1, math.ceil(seconds * FPS))
+
+
+class Reporter:
+    def __init__(self, progress, log):
+        self.cb, self.log = progress, log
+        self.t0 = time.time()
+
+    def __call__(self, frac, msg):
+        if self.cb:
+            self.cb(max(0.0, min(1.0, frac)), msg)
+
+
+def render(project, overrides=None, progress=None, log=print):
+    """Lance le rendu ; en cas d'échec, le dossier incomplet est supprimé."""
+    holder = {}
+    try:
+        return _render(project, overrides, progress, log, holder)
+    except BaseException:
+        if holder.get("run_dir"):
+            shutil.rmtree(holder["run_dir"], ignore_errors=True)
+        raise
+
+
+def _render(project, overrides, progress, log, holder):
+    t0 = time.time()
+    rep = Reporter(progress, log)
+    cfg = proj.load_config()
+    opts = merge_options(cfg, project, overrides)
+    proj.validate(project)
+    seed = opts["seed"] if opts["seed"] is not None else random.randrange(1_000_000)
+    random.seed(seed)
+    rnd = random.Random(seed)
+    theme = Theme(opts["theme"], random.Random(seed))
+    voice_mode = opts["mode"] == "voice"
+
+    preview = bool(opts["preview"])
+    if preview:
+        opts.update(resolution=360, formats=opts["formats"][:1], workers=max(4, int(opts["workers"])))
+    if opts["renderer"] == "hyperframes":
+        ok, why = hyper.available()
+        if not ok:
+            log(f"   ⚠️  {why} → rendu ffmpeg")
+            opts["renderer"] = "ffmpeg"
+    date_txt = cards.date_text(opts["lang"])
+
+    stamp = datetime.datetime.now().strftime("%Y-%m-%d_%H%M%S")
+    run_id = f"{stamp}_{slugify(project.get('name') or opts['title'])}"
+    run_dir = holder["run_dir"] = os.path.join(OUTPUT_DIR, ".previews" if preview else "", run_id)
+    tmp = os.path.join(run_dir, ".tmp")
+    os.makedirs(tmp, exist_ok=True)
+    log(f"🎲 Seed {seed} — mode {'voix' if voice_mode else 'lecture'} — thème {theme.name} — "
+        f"formats {', '.join(opts['formats'])} — rendu {opts['renderer']}{' — APERÇU' if preview else ''}")
+
+    slides = [dict(s) for s in project["slides"]]
+
+    # ---------- 1. images IA (optionnel)
+    for s in slides:
+        if not s["image"] and s["image_prompt"] and opts["ai_images"]:
+            if not ai_images.available():
+                log("   ⚠️  gemini-api introuvable : slide texte à la place")
+                continue
+            try:
+                s["image"] = ai_images.generate(s["image_prompt"], "16:9", opts["ai_image_model"], log)
+            except (RuntimeError, OSError) as e:
+                log(f"   ⚠️  image IA impossible ({e}) : slide texte à la place")
+
+    # ---------- 2. voix ou timings de lecture
+    rep(0.02, "Préparation")
+    engine_name, chosen = None, []
+    spoken = [tts.clean(s["text"]) for s in slides]
+    if voice_mode and any(spoken):
+        engines = tts.make_engines(opts, tmp)
+        try:
+            engine_name, chosen, results = voices.synthesize(
+                [s["text"] or None for s in slides], engines, opts, log,
+                progress=lambda f, m: rep(0.02 + 0.28 * f, m), slide_voices=[s.get("voice") for s in slides])
+        finally:
+            for e in engines.values():
+                e.close()
+    else:
+        results = [None] * len(slides)
+
+    # durée et contenu texte de chaque slide
+    plan = []
+    for i, s in enumerate(slides):
+        text = spoken[i]
+        has_media = bool(s["image"])
+        res = results[i]
+        if res:
+            pcm, words = res
+            length = len(pcm) / tts.SR + opts["slide_tail"]
+        elif text and not voice_mode:
+            pcm, words = None, captions.reading_words(text, opts["reading_speed"])
+            length = max(opts["min_slide"], words[-1].end + 0.9)
+        else:
+            pcm, words = None, []
+            length = opts["min_slide"]
+            if has_media and proj.is_video(s["image"]) and not s["duration"]:
+                length = min(60.0, probe_duration(s["image"]) or opts["min_slide"])
+        if s["duration"]:
+            length = max(length, s["duration"]) if pcm is not None else s["duration"]
+        style = opts["text_style"]
+        if style == "auto":
+            style = "center" if (not voice_mode and len(text) <= 140 and not (not has_media and s["title"])) \
+                else "subtitle"
+        if not text or (voice_mode and not opts["subtitles"]):
+            style = None
+        if style == "center" and not voice_mode:  # le texte centré reste affiché pendant tout le slide
+            length = max(length, opts["min_slide"])
+        plan.append({"slide": s, "text": text, "pcm": pcm, "words": words, "frames": frames(length),
+                     "style": style, "card": not has_media})
+
+    # ---------- 3. timeline
+    trans_frames = 0 if opts["transitions"] == "none" else round(opts["transition_duration"] * FPS)
+    parts = []  # (type, frames, index)
+    if opts["intro"]:
+        parts.append(("intro", frames(INTRO_DUR), None))
+    parts += [("slide", p["frames"], i) for i, p in enumerate(plan)]
+    if opts["outro"]:
+        parts.append(("outro", frames(OUTRO_DUR), None))
+    starts, t = [], 0
+    for _, n, _ in parts:
+        starts.append(t / FPS)
+        t += n
+    total = t / FPS
+    names = TRANSITIONS if opts["transitions"] in ("random", "none") else [opts["transitions"]]
+    trans = [rnd.choice(names) for _ in range(len(parts) - 1)]
+    log(f"⏱  Durée totale : {total:.1f}s ({len(plan)} slides)")
+
+    # ---------- 4. audio : voix + musique + mixage
+    rep(0.32, "Musique")
+    voice_wav = None
+    if voice_mode and engine_name:
+        track = []
+        for kind, n, idx in parts:
+            target = int(round(n / FPS * tts.SR))
+            pcm = plan[idx]["pcm"] if kind == "slide" else None
+            if pcm is None:
+                track.append(np.zeros(target, np.float32))
+            else:
+                track.append(np.pad(pcm, (0, max(0, target - len(pcm))))[:target])
+        voice_wav = os.path.join(tmp, "voice.wav")
+        audio.write_wav(voice_wav, audio.normalize_voice(np.concatenate(track)))
+
+    user_tracks = sorted(os.path.join(MUSIC_DIR, f) for f in os.listdir(MUSIC_DIR)
+                         if f.lower().endswith((".mp3", ".wav", ".ogg", ".m4a", ".flac"))) \
+        if os.path.isdir(MUSIC_DIR) else []
+    user_track = rnd.choice(user_tracks) if (opts["music"] and user_tracks) else None
+    soundtrack = os.path.join(tmp, "soundtrack.wav")
+    whoosh_times = [starts[k] + trans_frames / FPS / 2 for k in range(1, len(parts))]
+    desc = music.make_soundtrack(
+        soundtrack, total, intro_dur=INTRO_DUR if opts["intro"] else 0,
+        outro_dur=OUTRO_DUR if opts["outro"] else 0,
+        transitions=whoosh_times if opts["transition_whoosh"] else [],
+        seed=seed, with_music=opts["music"] and not user_track)
+    log(f"🎵 {os.path.basename(user_track) if user_track else desc if opts['music'] else 'sans musique'}")
+    final_audio = os.path.join(tmp, "final_audio.wav")
+    audio.mix(final_audio, total, soundtrack, voice=voice_wav, user_track=user_track,
+              volume=opts["music_volume"], intro_end=INTRO_DUR if opts["intro"] else 0,
+              outro_start=total - (OUTRO_DUR if opts["outro"] else 0), loudness=opts["loudness"],
+              tmp_mix=os.path.join(tmp, "mix_raw.wav"))
+
+    # ---------- 5. vidéo, pour chaque format
+    logo = os.path.join(ASSETS_DIR, "logo.png")
+    logo = logo if opts["logo"] and os.path.exists(logo) else None
+    outputs = {}
+    nf = len(opts["formats"])
+    for fi, fmt in enumerate(opts["formats"]):
+        W, H = dims(fmt, int(opts["resolution"]))
+        L = captions.Layout(W, H)
+        sfx = FORMAT_SUFFIX[fmt]
+        base_p = 0.36 + 0.56 * fi / nf
+        span_p = 0.56 / nf
+        log(f"🎬 Format {fmt} ({W}x{H})")
+        out_file = os.path.join(run_dir, f"video_{sfx}.mp4")
+        if opts["renderer"] == "hyperframes":
+            rep(base_p, f"{fmt} : rendu HyperFrames")
+            try:
+                wd = hyper.build_project(
+                    os.path.join(tmp, f"hf_{sfx}"), W=W, H=H, FPS=FPS, total=total, parts=parts, starts=starts,
+                    plan=plan, opts=opts, theme=theme, trans=trans, trans_frames=trans_frames, logo=logo,
+                    project=project, seed=seed, voice_mode=voice_mode, date_txt=date_txt)
+                hyper.render(wd, out_file, final_audio, total, quality="draft" if preview else "looks", log=log)
+                outputs[fmt] = out_file
+                continue
+            except (hyper.HyperError, OSError) as e:
+                log(f"   ⚠️  HyperFrames a échoué ({str(e)[:300]}) → rendu ffmpeg pour ce format")
+
+        jobs = []
+        for k, (kind, n, idx) in enumerate(parts):
+            extra = trans_frames if k < len(parts) - 1 else 0
+            out = os.path.join(tmp, f"{sfx}_part_{k:03d}.mp4")
+            if kind in ("intro", "outro"):
+                title = opts["title"] if kind == "intro" else opts["outro_title"]
+                sub = date_txt if kind == "intro" else opts["outro_subtitle"]
+                if kind == "intro" and H > W and opts["hook"] and project.get("hook"):
+                    title, sub = project["hook"], opts["title"]
+                bg, txt = cards.make_card(tmp, f"{sfx}_{kind}", W, H, title, sub, theme, seed=seed)
+                jobs.append((render_card, (bg, txt, out, W, H, n + extra),
+                             dict(text_in=min(1.4, INTRO_DUR * 0.4) if kind == "intro" else 0.0,
+                                  fade_in=0.3 if kind == "intro" else 0.0,
+                                  fade_out=1.0 if kind == "outro" else 0.0)))
+            else:
+                p = plan[idx]
+                s = p["slide"]
+                media = s["image"]
+                if p["card"]:
+                    media = cards.slide_card(os.path.join(tmp, f"{sfx}_card_{idx}.png"), W, H, s["title"], theme,
+                                             seed=seed + idx)
+                dur = n / FPS
+                spans = None
+                if p["style"] == "subtitle":
+                    spans = captions.cue_spans(captions.group_words(p["words"], L.max_chars), dur - 0.1)
+                ass = os.path.join(tmp, f"{sfx}_slide_{idx}.ass")
+                captions.write_slide_ass(
+                    ass, L, theme, spans=spans,
+                    karaoke=bool(opts["karaoke"] and voice_mode and p["pcm"] is not None),
+                    center_text=p["text"] if p["style"] == "center" else None,
+                    title=s["title"] if (opts["slide_titles"] and s["title"] and not p["card"]) else None,
+                    duration=dur)
+                jobs.append((render_slide, (media, out, W, H, n + extra, ass, opts["ken_burns"],
+                                            random.Random(seed * 31 + idx), tmp), {}))
+            jobs[-1] = jobs[-1] + (out, n)
+
+        done = 0
+        with cf.ThreadPoolExecutor(max_workers=max(1, int(opts["workers"]))) as pool:
+            futs = [pool.submit(fn, *a, **kw) for fn, a, kw, _, _ in jobs]
+            for f in cf.as_completed(futs):
+                f.result()
+                done += 1
+                rep(base_p + span_p * 0.75 * done / len(jobs), f"{fmt} : clip {done}/{len(jobs)}")
+
+        rep(base_p + span_p * 0.8, f"{fmt} : assemblage")
+        assemble([(j[3], j[4]) for j in jobs], out_file, W, H, final_audio, total,
+                 transitions=trans, trans_frames=trans_frames, logo=logo,
+                 progress_color=theme.accent_hex if opts["progress_bar"] else None)
+        outputs[fmt] = out_file
+
+    if preview:  # aperçu : juste la vidéo ; on ne garde que les 5 derniers aperçus
+        shutil.rmtree(tmp, ignore_errors=True)
+        prev_dir = os.path.dirname(run_dir)
+        for old in sorted(os.listdir(prev_dir))[:-5]:
+            shutil.rmtree(os.path.join(prev_dir, old), ignore_errors=True)
+        rep(1.0, "Aperçu prêt")
+        rel = lambda p: os.path.relpath(p, OUTPUT_DIR)  # noqa: E731
+        log(f"✅ Aperçu en {round(time.time() - t0)}s")
+        return {"id": run_id, "preview": True, "title": opts["title"], "duration": round(total, 1),
+                "videos": {f: rel(p) for f, p in outputs.items()}, "render_time": round(time.time() - t0)}
+
+    # ---------- 6. extras : miniatures, sous-titres .srt, description + chapitres
+    rep(0.94, "Miniature, sous-titres, description")
+    first_img = next((p["slide"]["image"] for p in plan if p["slide"]["image"]
+                      and not proj.is_video(p["slide"]["image"])), None)
+    head_title = opts["title"]
+    thumbs = {}
+    for fmt in dict.fromkeys(["16:9"] + opts["formats"]):  # la miniature 16:9 (YouTube) est toujours faite
+        W, H = dims(fmt, 720)
+        path = os.path.join(run_dir, f"miniature_{FORMAT_SUFFIX[fmt]}.png")
+        cards.thumbnail(path, W, H, head_title, date_txt, theme, image=first_img, seed=seed)
+        thumbs[fmt] = path
+
+    L16 = captions.Layout(1280, 720)
+    srt_cues, chapters = [], []
+    slide_parts = [(k, p) for k, p in enumerate(parts) if p[0] == "slide"]
+    for k, (_, n, idx) in slide_parts:
+        p = plan[idx]
+        off = starts[k]
+        label = p["slide"]["title"] or (captions.short_label(p["text"]) if p["text"] else f"Partie {idx + 1}")
+        chapters.append((off if chapters else 0.0, label))
+        if p["style"] == "center":
+            srt_cues.append((off + 0.2, off + n / FPS - 0.15, p["text"]))
+        elif p["words"]:
+            for s0, s1, ws in captions.cue_spans(captions.group_words(p["words"], L16.max_chars), n / FPS):
+                srt_cues.append((off + s0, off + s1, " ".join(w.text for w in ws)))
+    srt = os.path.join(run_dir, "sous-titres.srt")
+    captions.write_srt(srt, srt_cues)
+
+    hashtags = project.get("hashtags") or opts["hashtags"]
+    lines = [project.get("youtube_title") or head_title, date_txt, ""]
+    if project.get("description"):
+        lines += [project["description"], ""]
+    if len(chapters) >= 3 and all(chapters[i + 1][0] - chapters[i][0] >= 10 for i in range(len(chapters) - 1)):
+        lines += ["Chapitres :"] + [f"{captions.fmt_ts(t)} {lbl}" for t, lbl in chapters] + [""]
+    else:
+        lines += ["Sommaire :"] + [f"{captions.fmt_ts(t)} {lbl}" for t, lbl in chapters] + [""]
+    if project.get("sources"):
+        lines += ["Sources :"] + [f"- {x.get('source', '')} : {x.get('title', '')}\n  {x['url']}".replace(" : \n", "\n")
+                                  for x in project["sources"] if x.get("url")] + [""]
+    credits = sorted({p["slide"]["image_credit"] for p in plan if p["slide"].get("image_credit")})
+    if credits:
+        lines += ["Images : " + ", ".join(credits), ""]
+    lines.append(" ".join(hashtags))
+    desc_file = os.path.join(run_dir, "description.txt")
+    open(desc_file, "w", encoding="utf-8").write("\n".join(lines) + "\n")
+
+    # ---------- 7. historique + copie « video_finale.mp4 »
+    resolved = dict(project, slides=[p["slide"] for p in plan])
+    history.snapshot(resolved, run_dir)
+    main_video = outputs[opts["formats"][0]]
+    shutil.copy2(main_video, os.path.join(OUTPUT_DIR, "video_finale.mp4"))
+    if chosen:
+        voices.remember(chosen[0]["name"])
+    shutil.rmtree(tmp, ignore_errors=True)
+
+    rel = lambda p: os.path.relpath(p, OUTPUT_DIR)  # noqa: E731
+    entry = {
+        "id": run_id, "date": datetime.datetime.now().isoformat(timespec="seconds"), "title": head_title,
+        "name": project.get("name", ""), "seed": seed, "mode": opts["mode"], "theme": opts["theme"],
+        "engine": engine_name, "voices": sorted({v["name"] for v in chosen}), "duration": round(total, 1),
+        "slides": len(plan), "videos": {f: rel(p) for f, p in outputs.items()},
+        "thumbnails": {f: rel(p) for f, p in thumbs.items()},
+        "srt": rel(srt), "description": rel(desc_file), "render_time": round(time.time() - t0),
+        "options": {k: opts[k] for k in ("mode", "formats", "theme", "karaoke", "transitions", "music",
+                                         "progress_bar", "intro", "outro", "resolution", "text_style", "renderer",
+                                         "lang", "voice_mode")},
+        "youtube_title": project.get("youtube_title") or head_title, "lang": opts["lang"],
+    }
+    history.add(entry)
+    rep(1.0, "Terminé")
+    log(f"✅ Terminé en {entry['render_time']}s — {run_dir}")
+    return entry

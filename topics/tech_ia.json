@@ -1,0 +1,23 @@
+{
+  "name": "Tech & IA",
+  "title": "Résumé Tech & IA",
+  "description": "Les nouveautés de l'intelligence artificielle et de la tech : nouveaux modèles, produits, annonces des grandes entreprises, régulation.",
+  "keywords": ["IA", "intelligence artificielle", "AI", "OpenAI", "Anthropic", "Claude", "Gemini", "Google", "Meta", "Nvidia", "Microsoft", "Apple", "Mistral", "ChatGPT", "LLM", "agent", "robot", "puce", "GPU", "modèle"],
+  "feeds": [
+    "https://www.numerama.com/feed/",
+    "https://www.frandroid.com/feed",
+    "https://korben.info/feed",
+    "https://www.journaldugeek.com/feed/",
+    "https://www.01net.com/actualites/feed/",
+    "https://www.lemondeinformatique.fr/flux-rss/thematique/toutes-les-actualites/rss.xml",
+    "https://www.blogdumoderateur.com/feed/",
+    "https://www.actuia.com/feed/",
+    "https://siecledigital.fr/feed/",
+    "https://techcrunch.com/category/artificial-intelligence/feed/",
+    "https://www.theverge.com/rss/ai-artificial-intelligence/index.xml"
+  ],
+  "hashtags": ["#tech", "#IA", "#actu"],
+  "theme": "tech",
+  "stories": 3,
+  "tone": "dynamique et clair, tutoiement, comme un créateur YouTube tech qui explique à un ami"
+}

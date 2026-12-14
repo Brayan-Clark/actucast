@@ -1,0 +1,15 @@
+{
+  "name": "Science & Espace",
+  "title": "L'actu Science",
+  "description": "Découvertes scientifiques, espace, santé, climat, physique : ce qui a été publié ou annoncé récemment.",
+  "keywords": ["étude", "chercheurs", "découverte", "espace", "NASA", "ESA", "planète", "climat", "santé", "physique"],
+  "feeds": [
+    "https://www.futura-sciences.com/rss/actualites.xml",
+    "https://www.sciencesetavenir.fr/rss.xml",
+    "https://www.numerama.com/feed/"
+  ],
+  "hashtags": ["#science", "#espace", "#actu"],
+  "theme": "minimal",
+  "stories": 3,
+  "tone": "curieux et pédagogique, phrases simples, on s'émerveille sans exagérer"
+}

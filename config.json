@@ -1,0 +1,72 @@
+{
+  "_aide": "Réglages par défaut. Un projet JSON peut les surcharger dans \"options\", la ligne de commande aussi. renderer: ffmpeg | hyperframes. voice_mode: per_video | per_slide | alternate. writers: ordre des IA qui écrivent les scripts d'actu.",
+  "mode": "voice",
+  "formats": [
+    "16:9"
+  ],
+  "resolution": 720,
+  "theme": "tech",
+  "title": "Résumé Tech & IA",
+  "intro": true,
+  "outro": true,
+  "outro_title": "À demain !",
+  "outro_subtitle": "Abonne-toi pour ne rien rater",
+  "subtitles": true,
+  "karaoke": true,
+  "text_style": "auto",
+  "slide_titles": true,
+  "ken_burns": true,
+  "transitions": "random",
+  "transition_duration": 0.5,
+  "music": true,
+  "music_volume": 0.35,
+  "transition_whoosh": true,
+  "progress_bar": false,
+  "logo": true,
+  "loudness": -14,
+  "reading_speed": 15,
+  "min_slide": 3.0,
+  "ai_images": false,
+  "ai_image_model": null,
+  "voice_mode": "per_video",
+  "engines": [
+    "elevenlabs",
+    "melo",
+    "piper"
+  ],
+  "elevenlabs": {
+    "model": "eleven_v3",
+    "language_code": null
+  },
+  "hashtags": [
+    "#tech",
+    "#IA"
+  ],
+  "workers": 4,
+  "renderer": "hyperframes",
+  "hook": true,
+  "highlights": true,
+  "writers": [
+    "gemini",
+    "claude",
+    "codex",
+    "openrouter",
+    "ollama",
+    "lmstudio"
+  ],
+  "llm_models": {
+    "gemini": "gemini-4-hydrogen",
+    "claude": "sonnet"
+  },
+  "news": {
+    "hours": 48,
+    "images": "source",
+    "search": "auto"
+  },
+  "publish": {
+    "privacy": "unlisted",
+    "shorts": true
+  },
+  "llm_providers": {},
+  "_aide_llm": "writers = IA qui écrivent les scripts, essayées dans l'ordre. Clés API dans .env (OPENROUTER_API_KEY, OPENAI_API_KEY...). Ajoute un service compatible OpenAI dans llm_providers : {\"nom\": {\"label\": \"...\", \"base_url\": \"https://.../v1\", \"key_env\": \"NOM_API_KEY\", \"model\": \"...\"}}"
+}
