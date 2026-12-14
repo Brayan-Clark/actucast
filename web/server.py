@@ -13,7 +13,8 @@ import webbrowser
 
 from flask import Flask, abort, jsonify, request, send_file, send_from_directory
 
-from videoauto import ai_images, history, hyper, llm, news, project as proj, publish, render, theme, tts, voices
+from videoauto import (ai_images, history, hyper, llm, news, project as proj, publish, render, social, theme,
+                       tts, voices)
 from videoauto.audio import write_wav
 from videoauto.media import TRANSITIONS
 from videoauto.paths import ASSETS_DIR, CACHE_DIR, MEDIA_EXT, MUSIC_DIR, OUTPUT_DIR, ROOT
@@ -302,6 +303,23 @@ def api_redo(run_id):
     return jsonify({"job": enqueue(proj.load(src), opts)})
 
 
+@app.post("/api/add-format/<run_id>")
+def api_add_format(run_id):
+    """Ajoute seulement les formats manquants à une vidéo : même voix, même musique, même dossier."""
+    entry = history.find(run_id)
+    src = os.path.join(OUTPUT_DIR, run_id, "sources", "project.json")
+    if not entry or not os.path.exists(src):
+        abort(404)
+    formats = [f for f in (request.get_json(silent=True) or {}).get("formats", []) if f in ("16:9", "9:16", "1:1")]
+    formats = [f for f in formats if f not in entry["videos"]]
+    if not formats:
+        return jsonify({"error": "Cette vidéo existe déjà dans ce format"}), 400
+    opts = dict(entry.get("options", {}), seed=entry["seed"], add_to=run_id, formats=formats)
+    if entry.get("voices") and opts.get("voice_mode", "per_video") == "per_video":
+        opts["voice"] = entry["voices"][0]  # exactement la même voix
+    return jsonify({"job": enqueue(proj.load(src), opts)})
+
+
 # ---------------------------------------------------------------- actu automatique
 
 @app.post("/api/news")
@@ -333,6 +351,32 @@ def api_news():
         return entry
 
     return jsonify({"job": submit(fn)})
+
+
+# ---------------------------------------------------------------- kit de publication (réseaux sociaux)
+
+@app.get("/api/social/<run_id>")
+def api_social(run_id):
+    try:
+        return jsonify(social.kit(run_id) or {"platforms": None})
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 404
+
+
+@app.post("/api/social/<run_id>/generate")
+def api_social_generate(run_id):
+    cfg = proj.load_config()
+    return jsonify({"job": submit(lambda log, progress: social.generate(
+        run_id, writers=cfg.get("writers"), models=cfg.get("llm_models"), log=log), parallel=True)})
+
+
+@app.put("/api/social/<run_id>")
+def api_social_save(run_id):
+    d = request.get_json(force=True) or {}
+    try:
+        return jsonify(social.kit(run_id, social.save(run_id, d.get("posts") or {})))
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 404
 
 
 # ---------------------------------------------------------------- YouTube

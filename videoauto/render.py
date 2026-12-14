@@ -3,6 +3,7 @@ import concurrent.futures as cf
 import datetime
 import math
 import os
+import urllib.parse
 import random
 import re
 import shutil
@@ -45,6 +46,7 @@ DEFAULTS = {
     "hashtags": ["#tech", "#IA"],
     "workers": 4,
     "seed": None,
+    "add_to": None,                # id d'une vidéo de l'historique : on lui ajoute seulement les formats manquants
     "renderer": "ffmpeg",          # ffmpeg (rapide) | hyperframes (motion design, plus lent)
     "hook": True,                  # 9:16 : l'intro affiche l'accroche du projet sur la 1re image
     "highlights": True,            # chiffre clé animé (champ "highlight" d'un slide, rendu hyperframes)
@@ -128,10 +130,19 @@ def _render(project, overrides, progress, log, holder):
             opts["renderer"] = "ffmpeg"
     date_txt = cards.date_text(opts["lang"])
 
-    stamp = datetime.datetime.now().strftime("%Y-%m-%d_%H%M%S")
-    run_id = f"{stamp}_{slugify(project.get('name') or opts['title'])}"
-    run_dir = holder["run_dir"] = os.path.join(OUTPUT_DIR, ".previews" if preview else "", run_id)
-    tmp = os.path.join(run_dir, ".tmp")
+    base = history.find(opts["add_to"]) if opts.get("add_to") and not preview else None
+    if base:  # ajout d'un format à une vidéo existante : même dossier, même entrée d'historique
+        opts["formats"] = [f for f in opts["formats"] if f not in base["videos"]]
+        if not opts["formats"]:
+            raise ValueError("Cette vidéo existe déjà dans ce format")
+        run_id = base["id"]
+        run_dir = os.path.join(OUTPUT_DIR, run_id)
+        tmp = holder["run_dir"] = os.path.join(run_dir, ".tmp")  # en cas d'échec, on ne supprime que le temporaire
+    else:
+        stamp = datetime.datetime.now().strftime("%Y-%m-%d_%H%M%S")
+        run_id = f"{stamp}_{slugify(project.get('name') or opts['title'])}"
+        run_dir = holder["run_dir"] = os.path.join(OUTPUT_DIR, ".previews" if preview else "", run_id)
+        tmp = os.path.join(run_dir, ".tmp")
     os.makedirs(tmp, exist_ok=True)
     log(f"🎲 Seed {seed} — mode {'voix' if voice_mode else 'lecture'} — thème {theme.name} — "
         f"formats {', '.join(opts['formats'])} — rendu {opts['renderer']}{' — APERÇU' if preview else ''}")
@@ -369,7 +380,10 @@ def _render(project, overrides, progress, log, holder):
     else:
         lines += ["Sommaire :"] + [f"{captions.fmt_ts(t)} {lbl}" for t, lbl in chapters] + [""]
     if project.get("sources"):
-        lines += ["Sources :"] + [f"- {x.get('source', '')} : {x.get('title', '')}\n  {x['url']}".replace(" : \n", "\n")
+        def src_name(x):
+            name = x.get("source") or ""
+            return name if name and name != "recherche web" else urllib.parse.urlparse(x["url"]).netloc.replace("www.", "")
+        lines += ["Sources :"] + [f"- {src_name(x)} : {x.get('title', '')}\n  {x['url']}".replace(" : \n", "\n")
                                   for x in project["sources"] if x.get("url")] + [""]
     credits = sorted({p["slide"]["image_credit"] for p in plan if p["slide"].get("image_credit")})
     if credits:
@@ -379,10 +393,11 @@ def _render(project, overrides, progress, log, holder):
     open(desc_file, "w", encoding="utf-8").write("\n".join(lines) + "\n")
 
     # ---------- 7. historique + copie « video_finale.mp4 »
-    resolved = dict(project, slides=[p["slide"] for p in plan])
-    history.snapshot(resolved, run_dir)
-    main_video = outputs[opts["formats"][0]]
-    shutil.copy2(main_video, os.path.join(OUTPUT_DIR, "video_finale.mp4"))
+    if not base:
+        resolved = dict(project, slides=[p["slide"] for p in plan])
+        history.snapshot(resolved, run_dir)
+        main_video = outputs[opts["formats"][0]]
+        shutil.copy2(main_video, os.path.join(OUTPUT_DIR, "video_finale.mp4"))
     if chosen:
         voices.remember(chosen[0]["name"])
     shutil.rmtree(tmp, ignore_errors=True)
@@ -400,7 +415,17 @@ def _render(project, overrides, progress, log, holder):
                                          "lang", "voice_mode")},
         "youtube_title": project.get("youtube_title") or head_title, "lang": opts["lang"],
     }
-    history.add(entry)
+    if base:
+        videos = {**base["videos"], **entry["videos"]}
+        order = [f for f in ("16:9", "9:16", "1:1") if f in videos]
+        history.update(run_id, videos={f: videos[f] for f in order},
+                       thumbnails={**(base.get("thumbnails") or {}), **entry["thumbnails"]},
+                       options={**base.get("options", {}), "formats": order})
+        log(f"➕ Format(s) {', '.join(opts['formats'])} ajouté(s) à la vidéo existante")
+        entry = history.find(run_id)
+        entry["render_time"] = round(time.time() - t0)
+    else:
+        history.add(entry)
     rep(1.0, "Terminé")
     log(f"✅ Terminé en {entry['render_time']}s — {run_dir}")
     return entry

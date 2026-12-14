@@ -37,6 +37,7 @@ function modal(html) {
 }
 function closeModal() {
   $("#modal").classList.add("hidden");
+  $(".modal-box").classList.remove("wide");
   $$("#modal-body video").forEach((v) => v.pause());
   $("#modal-body").innerHTML = "";
 }
@@ -515,7 +516,8 @@ function downloadsHTML(e) {
   const links = Object.entries(e.videos).map(([f, p]) => `<a class="btn tiny" href="/download/${p}">⬇ Vidéo ${f}</a>`);
   Object.entries(e.thumbnails || {}).forEach(([f, p]) => links.push(`<a class="btn tiny ghost" href="/download/${p}">🖼 Miniature ${f}</a>`));
   links.push(`<a class="btn tiny ghost" href="/download/${e.srt}">💬 Sous-titres .srt</a>`);
-  links.push(`<button class="btn tiny ghost" data-copy="${e.description}">📝 Copier la description</button>`);
+  links.unshift(`<button class="btn tiny primary" data-kit="${e.id}">Préparer la publication</button>`);
+  links.push(`<button class="btn tiny ghost" data-copy="${e.description}">Copier la description YouTube</button>`);
   Object.entries(e.published || {}).forEach(([k, u]) => links.push(`<a class="btn tiny ghost" href="${esc(u)}" target="_blank" rel="noopener">▶ ${k === "youtube" ? "YouTube" : "Short"}</a>`));
   return links.join("");
 }
@@ -537,6 +539,13 @@ function showResult(entry, root) {
 }
 
 document.addEventListener("click", async (e) => {
+  const id = e.target.dataset?.kit;
+  if (!id) return;
+  const entry = (await api("/api/history")).find((x) => x.id === id);
+  if (entry) openKit(entry);
+});
+
+document.addEventListener("click", async (e) => {
   const p = e.target.dataset?.copy;
   if (!p) return;
   try {
@@ -550,7 +559,7 @@ document.addEventListener("click", async (e) => {
 async function loadHistory() {
   const box = $("#history");
   const items = await api("/api/history");
-  if (!items.length) { box.innerHTML = `<div class="empty">Aucune vidéo pour l'instant.</div>`; return; }
+  if (!items.length) { box.innerHTML = `<div class="empty">Aucune vidéo pour l'instant. Crée-en une dans Créer, ou laisse Actucast la faire dans Actu auto.</div>`; return; }
   box.innerHTML = items.map((e) => {
     const thumb = e.thumbnails?.["16:9"] || Object.values(e.thumbnails || {})[0];
     const voice = e.engine ? `${e.engine} · ${e.voices.join(", ")}` : "lecture (sans voix)";
@@ -558,15 +567,14 @@ async function loadHistory() {
       <div class="h-thumb" data-act="view">${thumb ? `<img src="/media/output/${thumb}" loading="lazy" alt="">` : ""}
         <span class="play">▶</span><span class="dur">${fmtDur(e.duration)}</span></div>
       <div class="h-info"><b>${esc(e.title)}</b>
-        <span class="muted small">${new Date(e.date).toLocaleString("fr-FR", { dateStyle: "medium", timeStyle: "short" })} · ${e.slides} slides</span>
-        <div class="h-tags">${Object.keys(e.videos).map((f) => `<span class="tag">${f}</span>`).join("")}<span class="tag">${esc(voice)}</span><span class="tag">${esc(e.theme)}</span>${e.options?.renderer === "hyperframes" ? `<span class="tag">✨ motion</span>` : ""}${e.lang && e.lang !== "fr" ? `<span class="tag">${esc(e.lang)}</span>` : ""}</div>
-        ${Object.entries(e.published || {}).map(([k, u]) => `<a class="small" href="${esc(u)}" target="_blank" rel="noopener">▶ ${k === "youtube" ? "En ligne sur YouTube" : "Short"}</a>`).join(" · ")}</div>
+        <span class="muted small">${new Date(e.date).toLocaleString("fr-FR", { dateStyle: "medium", timeStyle: "short" })}, ${e.slides} slides</span>
+        <div class="h-tags">${Object.keys(e.videos).map((f) => `<span class="tag">${f}</span>`).join("")}${["16:9", "9:16", "1:1"].filter((f) => !e.videos[f]).map((f) => `<button class="tag add" data-act="addfmt" data-f="${f}" title="Fabriquer aussi ce format : même voix, même musique">+ ${f}</button>`).join("")}<span class="tag">${esc(voice)}</span><span class="tag">${esc(e.theme)}</span>${e.options?.renderer === "hyperframes" ? `<span class="tag">motion design</span>` : ""}${e.social ? `<span class="tag done">textes prêts</span>` : ""}${e.lang && e.lang !== "fr" ? `<span class="tag">${esc(e.lang)}</span>` : ""}</div>
+        ${Object.entries(e.published || {}).map(([k, u]) => `<a class="small" href="${esc(u)}" target="_blank" rel="noopener">${k === "youtube" ? "En ligne sur YouTube" : "Short en ligne"}</a>`).join(" ")}</div>
       <div class="h-actions">
-        <button class="btn tiny" data-act="view">▶ Voir</button>
-        <button class="btn tiny ghost" data-act="edit">✏️ Modifier</button>
-        <button class="btn tiny ghost" data-act="redo">🔁 Refaire</button>
-        <button class="btn tiny ghost" data-act="publish" title="Publier sur YouTube">📤 YouTube</button>
-        <button class="btn tiny ghost danger" data-act="del">🗑</button>
+        <button class="btn tiny primary" data-act="kit" title="Textes adaptés à chaque réseau, prêts à copier">Publier</button>
+        <button class="btn tiny ghost" data-act="edit">Modifier</button>
+        <button class="btn tiny ghost" data-act="redo">Refaire</button>
+        <button class="btn tiny ghost danger" data-act="del" title="Supprimer" aria-label="Supprimer">✕</button>
       </div></div>`;
   }).join("");
   box.onclick = async (ev) => {
@@ -578,6 +586,8 @@ async function loadHistory() {
     if (act === "edit") editEntry(entry);
     if (act === "redo") redoEntry(entry);
     if (act === "publish") publishEntry(entry);
+    if (act === "kit") openKit(entry);
+    if (act === "addfmt") addFormat(entry, ev.target.closest("[data-f]").dataset.f, ev.target.closest("[data-f]"));
     if (act === "del" && (await confirmBox(`Supprimer « ${entry.title} » et ses fichiers ?`, "Supprimer"))) {
       await api(`/api/history/${entry.id}`, { method: "DELETE" });
       loadHistory();
@@ -630,6 +640,157 @@ function publishEntry(entry) {
   };
 }
 
+// ------------------------------------------------------------------ ajouter un format à une vidéo existante
+async function addFormat(entry, fmt, btn) {
+  if (btn) { btn.disabled = true; btn.textContent = `${fmt} : en file…`; }
+  try {
+    const { job } = await postJSON(`/api/add-format/${entry.id}`, { formats: [fmt] });
+    toast(`Fabrication du ${fmt} : même voix, même musique`);
+    const j = await followJob(job, (j) => { if (btn) btn.textContent = `${fmt} : ${Math.round((j.progress || 0) * 100)} %`; });
+    toast(`✓ ${fmt} ajouté à « ${entry.title} » en ${j.result.render_time} s`);
+    Object.assign(entry, j.result);
+    if ($("#tab-history").classList.contains("active")) loadHistory();
+    return j.result;
+  } catch (e) {
+    toast(e.message, true);
+    if (btn) { btn.disabled = false; btn.textContent = `+ ${fmt}`; }
+  }
+}
+
+// ------------------------------------------------------------------ kit de publication (réseaux sociaux)
+async function copyText(txt, what) {
+  try { await navigator.clipboard.writeText(txt); toast(`✓ ${what} copié`); }
+  catch {  // http non sécurisé : repli
+    const t = document.createElement("textarea");
+    t.value = txt; document.body.appendChild(t); t.select();
+    document.execCommand("copy"); t.remove(); toast(`✓ ${what} copié`);
+  }
+}
+
+function postText(p) {  // texte final : légende + hashtags
+  const tags = (p.hashtags || []).join(" ");
+  return [p.text.trim(), tags].filter(Boolean).join(p.key === "x" ? " " : "\n\n");
+}
+
+async function openKit(entry) {
+  const body = modal(`<div class="kit-head"><h3>Publier « ${esc(entry.youtube_title || entry.title)} »</h3>
+      <span class="muted small" id="kit-writer"></span>
+      <button class="btn ghost" id="kit-gen">Réécrire avec l'IA</button></div>
+    <div id="kit-body"><p class="muted">Chargement…</p></div>`);
+  body.parentElement.classList.add("wide");
+  let kit = null, cur = 0, saveTimer = null;
+
+  const save = () => {
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(async () => {
+      const posts = Object.fromEntries(kit.platforms.map((p) => [p.key, { title: p.title, text: p.text, hashtags: p.hashtags, comment: p.comment }]));
+      try { await api(`/api/social/${entry.id}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ posts }) }); }
+      catch (e) { toast(e.message, true); }
+    }, 600);
+  };
+  const over = (p) => postText(p).length > p.limit || (p.title_limit && p.title.length > p.title_limit);
+
+  const renderNav = () => {
+    $(".kit-nav", body).innerHTML = kit.platforms.map((p, i) => `<button class="${i === cur ? "active" : ""}" data-i="${i}">
+      <span>${esc(p.label)}</span><small class="${over(p) ? "warn" : ""}">${p.format ? p.format : "—"}${over(p) ? " trop long" : ""}</small></button>`).join("");
+  };
+  const counts = () => {
+    const p = kit.platforms[cur];
+    const n = postText(p).length;
+    const c = $("#k-count", body);
+    c.textContent = `${n.toLocaleString("fr-FR")} / ${p.limit.toLocaleString("fr-FR")} caractères, hashtags compris`;
+    c.classList.toggle("over", n > p.limit);
+    if (p.title_limit) {
+      const t = $("#k-tcount", body);
+      t.textContent = `${p.title.length} / ${p.title_limit}`;
+      t.classList.toggle("over", p.title.length > p.title_limit);
+    }
+    const tc = $("#k-tagcount", body);
+    tc.textContent = `${p.hashtags.length} (conseillé : ${p.tags})`;
+    tc.classList.toggle("over", p.hashtags.length > p.tags);
+    renderNav();
+  };
+  const renderPane = () => {
+    const p = kit.platforms[cur];
+    const yt = p.key === "youtube" || p.key === "shorts";
+    $(".kit-pane", body).innerHTML = `<div class="kit-fields">
+        ${p.title_limit ? `<div class="field"><label for="k-title">Titre <span class="count" id="k-tcount"></span></label>
+          <div class="row"><input id="k-title" value="${esc(p.title)}"><button class="btn tiny ghost" data-c="title">Copier</button></div></div>` : ""}
+        <div class="field"><label for="k-text">${yt ? "Description" : "Texte du post"} <span class="count" id="k-count"></span></label>
+          <textarea id="k-text" class="k-text">${esc(p.text)}</textarea></div>
+        <div class="field"><label for="k-tags">Hashtags <span class="count" id="k-tagcount"></span></label>
+          <input id="k-tags" value="${esc(p.hashtags.join(" "))}"></div>
+        ${p.comment || !yt ? `<div class="field"><label for="k-comment">Premier commentaire (à poster toi-même juste après)</label>
+          <div class="row"><textarea id="k-comment" style="min-height:70px">${esc(p.comment)}</textarea><button class="btn tiny ghost" data-c="comment">Copier</button></div></div>` : ""}
+        <div class="kit-actions">
+          <button class="btn primary" data-c="all">Copier ${yt ? "la description" : "le post"} avec les hashtags</button>
+          ${p.key === "youtube" && META.youtube?.connected ? `<button class="btn" data-yt="1">Envoyer sur YouTube</button>` : ""}
+        </div></div>
+      <div class="kit-side">
+        ${p.video ? `<video src="/media/output/${p.video}" controls playsinline preload="metadata" style="${p.format === "9:16" ? "max-width:200px" : ""}"></video>
+          <a class="btn" href="/download/${p.video}">Télécharger la vidéo ${p.format}</a>` : ""}
+        ${p.thumbnail && yt ? `<a class="btn ghost" href="/download/${p.thumbnail}">Télécharger la miniature</a>` : ""}
+        ${p.note ? `<p class="note">${esc(p.note)}</p>` : ""}
+        ${!p.video && p.key !== "shorts" ? `<button class="btn primary" data-addfmt="${p.formats[0]}">Ajouter le format ${p.formats[0]}</button>` : ""}
+        <p class="tips">${esc(p.tips)}</p>
+      </div>`;
+    counts();
+  };
+  const render = () => {
+    $("#kit-writer", body).textContent = kit.writer ? `Textes : ${kit.writer}` : "";
+    $("#kit-body", body).innerHTML = `<div class="kit"><nav class="kit-nav" aria-label="Réseaux"></nav><div class="kit-pane"></div></div>`;
+    renderPane();
+  };
+  const generate = async () => {
+    const btn = $("#kit-gen", body);
+    btn.disabled = true;
+    btn.textContent = "Écriture en cours…";
+    if (!kit) $("#kit-body", body).innerHTML = `<p class="muted">L'IA écrit un texte pour chaque réseau (environ 1 minute)…</p><pre id="kit-log"></pre>`;
+    try {
+      const { job } = await postJSON(`/api/social/${entry.id}/generate`);
+      const j = await followJob(job, (j) => { const l = $("#kit-log", body); if (l) l.textContent = j.log.join("\n"); });
+      kit = j.result;
+      entry.social = true;
+      render();
+    } catch (e) { toast(e.message, true); }
+    btn.disabled = false;
+    btn.textContent = "Réécrire avec l'IA";
+  };
+
+  body.addEventListener("click", async (e) => {
+    const nav = e.target.closest(".kit-nav button");
+    if (nav) { cur = +nav.dataset.i; renderPane(); return; }
+    const c = e.target.dataset.c;
+    const p = kit && kit.platforms[cur];
+    if (c === "title") copyText(p.title, "Titre");
+    if (c === "comment") copyText(p.comment, "Commentaire");
+    if (c === "all") copyText(postText(p), "Texte");
+    if (e.target.dataset.yt) { closeModal(); publishEntry(entry); }
+    const f = e.target.dataset.addfmt;
+    if (f) {
+      e.target.disabled = true;
+      const done = await addFormat(entry, f, e.target);
+      if (done) { const k = await api(`/api/social/${entry.id}`); if (k.platforms) { kit.platforms = k.platforms; renderPane(); } }
+    }
+  });
+  body.addEventListener("input", (e) => {
+    if (!kit) return;
+    const p = kit.platforms[cur];
+    if (e.target.id === "k-title") p.title = e.target.value;
+    if (e.target.id === "k-text") p.text = e.target.value;
+    if (e.target.id === "k-comment") p.comment = e.target.value;
+    if (e.target.id === "k-tags") p.hashtags = e.target.value.split(/[\s,]+/).filter(Boolean).map((t) => (t.startsWith("#") ? t : "#" + t));
+    counts();
+    save();
+  });
+  $("#kit-gen", body).onclick = generate;
+
+  try {
+    const k = await api(`/api/social/${entry.id}`);
+    if (k.platforms) { kit = k; render(); } else generate();
+  } catch (e) { toast(e.message, true); }
+}
+
 async function followJob(id, onTick) {
   for (;;) {
     let j;
@@ -649,8 +810,8 @@ function buildNews() {
   $("#topics").innerHTML = META.topics.map((t) => `<button class="topic ${t.key === newsTopic && !$("#news-subject").value.trim() ? "active" : ""}" data-key="${t.key}">
     <b>${esc(t.name)}</b><span class="muted small">${esc(t.description)}</span><span class="muted small">${t.feeds} sources</span></button>`).join("");
   const ready = META.writers.filter((w) => w.enabled && w.available);
-  $("#writers-status").innerHTML = "Rédaction (dans l'ordre) : " + (ready.length ? ready.map((w) => esc(w.label.split(" (")[0])).join(" → ")
-    : "aucune IA disponible → script simple à partir des résumés") + ` · <a href="#" id="go-llm">changer</a>`;
+  $("#writers-status").innerHTML = "Écrit par, dans l'ordre : " + (ready.length ? ready.map((w) => esc(w.label.split(" (")[0])).join(", puis ")
+    : "aucune IA disponible, donc un script simple fait avec les résumés") + `. <a href="#" id="go-llm">Changer</a>`;
   $("#go-llm").onclick = (e) => { e.preventDefault(); showTab("settings"); };
   $("#news-publish-toggle").classList.toggle("hidden", !META.youtube?.connected);
 }
@@ -729,14 +890,14 @@ async function loadSettings() {
   META = await api("/api/meta");
   const lb = $("#logo-box");
   lb.innerHTML = META.logo ? `<img src="/api/logo?t=${Date.now()}" alt="logo">` : `<span class="muted small">Pas de logo</span>`;
-  $("#music-list").innerHTML = META.music.length ? META.music.map((m) => `<div class="list-item"><span class="name">🎵 ${esc(m)}</span>
+  $("#music-list").innerHTML = META.music.length ? META.music.map((m) => `<div class="list-item"><span class="name">${esc(m)}</span>
       <button class="btn tiny ghost" data-play="${esc(m)}">▶</button><button class="btn tiny ghost danger" data-del="${esc(m)}">✕</button></div>`).join("")
-    : `<div class="muted small">Aucune — musique générée automatiquement à chaque vidéo.</div>`;
-  $("#el-status").innerHTML = META.elevenlabs_key ? "✅ Clé enregistrée." : "Aucune clé.";
+    : `<div class="hint" style="margin:0">Aucune pour l'instant : une musique est composée pour chaque vidéo.</div>`;
+  $("#el-status").innerHTML = META.elevenlabs_key ? `<span class="pill on">clé enregistrée</span>` : "Aucune clé pour l'instant.";
   loadLLM();
   const yt = META.youtube || {};
-  $("#yt-status").innerHTML = !yt.configured ? "❌ Pas de fichier d'identifiants." :
-    yt.connected ? `✅ Connecté${yt.channel ? " à <b>" + esc(yt.channel) + "</b>" : ""}.` : "Identifiants OK — clique sur « Se connecter ».";
+  $("#yt-status").innerHTML = `<p style="margin:0 0 10px">${!yt.configured ? `<span class="pill">pas connecté</span> Il faut d'abord le fichier d'identifiants.` :
+    yt.connected ? `<span class="pill on">connecté</span> ${yt.channel ? esc(yt.channel) : ""}` : `<span class="pill">identifiants reçus</span> Clique sur « Se connecter ».`}</p>`;
   $("#yt-login").disabled = !yt.configured;
   $("#yt-logout").classList.toggle("hidden", !yt.connected);
   $("#voices-list").innerHTML = META.voices.map((g) => `<div class="voice-group"><h4>${esc(g.label)}
@@ -851,6 +1012,17 @@ $("#yt-logout").addEventListener("click", async () => { await postJSON("/api/you
 function refreshStatus() {
   $("#engine-status").innerHTML = META.voices.map((g) => `<span class="pill ${g.available ? "on" : "off"}" title="${esc(g.reason || "")}">${esc(g.engine)}</span>`).join("");
 }
+
+// menu des réglages : section visible soulignée
+const setLinks = $$(".settings-nav a");
+const spy = new IntersectionObserver((items) => items.forEach((it) => {
+  if (it.isIntersecting) setLinks.forEach((a) => a.classList.toggle("active", a.getAttribute("href") === "#" + it.target.id));
+}), { rootMargin: "-90px 0px -60% 0px" });
+$$(".set-section").forEach((s) => spy.observe(s));
+setLinks.forEach((a) => a.addEventListener("click", (e) => {
+  e.preventDefault();
+  $(a.getAttribute("href")).scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+}));
 
 // ------------------------------------------------------------------ démarrage
 $("#modal-close").addEventListener("click", closeModal);

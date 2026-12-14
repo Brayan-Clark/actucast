@@ -226,6 +226,25 @@ avec le CLI `gemini-api` (déjà installé sur ta machine). Images en cache. Sin
 - `--seed <n>` refait exactement les mêmes choix aléatoires (musique, couleurs, transitions).
 - 720p est ~2× plus rapide que 1080p.
 
+## 📣 Publier sur les réseaux
+
+Dans **Mes vidéos**, le bouton **Publier** ouvre le kit de publication : un texte adapté à chaque réseau,
+écrit par l'IA à partir du script (ou par un modèle simple sans IA), modifiable et enregistré.
+
+| Réseau | Vidéo conseillée | Ce qui change |
+|---|---|---|
+| YouTube | 16:9 | titre optimisé, description avec chapitres et sources |
+| YouTube Shorts | 9:16 (≤ 3 min) | titre court et intrigant |
+| Instagram Reels | 9:16 | 1re ligne accrocheuse, 5 hashtags max, « sources en bio » |
+| TikTok | 9:16 | légende très courte, ton oral |
+| Facebook | 16:9 | ton conversationnel, sources en 1er commentaire |
+| LinkedIn | 1:1 | ton pro, paragraphes courts, liens en commentaire |
+| X | 16:9 | 280 caractères, hashtags compris |
+
+Compteurs de caractères, boutons « Copier » et téléchargement de la bonne vidéo pour chaque réseau.
+Un format manque ? **+ 9:16** sur la carte de la vidéo le fabrique seul, avec la même voix et la même musique,
+sans refaire les autres formats.
+
 ## 📄 Licence
 
 [MIT](LICENSE) — libre d'utiliser, modifier et partager, en gardant la mention de copyright.

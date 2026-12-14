@@ -4,178 +4,152 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Actucast</title>
-  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎬</text></svg>">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect x='8' y='22' width='84' height='56' rx='8' fill='%23142033'/><rect x='8' y='54' width='50' height='24' fill='%23FFC53D'/></svg>">
+  <link rel="stylesheet" href="/static/fonts/archivo.css">
   <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
 <header class="topbar">
-  <div class="brand"><span class="brand-mark">▶</span> Actucast</div>
-  <nav class="tabs">
-    <button class="tab-btn" data-tab="news">📰 Actu auto</button>
+  <div class="brand"><span class="brand-mark" aria-hidden="true"></span>Actucast</div>
+  <nav class="tabs" aria-label="Sections">
+    <button class="tab-btn" data-tab="news">Actu auto</button>
     <button class="tab-btn active" data-tab="create">Créer</button>
-    <button class="tab-btn" data-tab="history">Historique</button>
+    <button class="tab-btn" data-tab="history">Mes vidéos</button>
     <button class="tab-btn" data-tab="settings">Réglages</button>
   </nav>
-  <div class="topbar-right" id="engine-status"></div>
+  <div class="topbar-right" id="engine-status" title="Moteurs de voix"></div>
 </header>
 
 <main>
   <!-- ============================== CRÉER ============================== -->
   <section class="tab-page active" id="tab-create">
+    <div class="chyron"><h1>Créer</h1><p>Tes images et tes textes, un slide par sujet. La voix, la musique et le montage sont faits pour toi.</p></div>
     <div class="layout">
       <div class="editor">
         <div class="editor-head">
-          <input id="video-title" class="title-input" placeholder="Titre de la vidéo (affiché dans l'intro)">
+          <input id="video-title" class="title-input" placeholder="Titre de la vidéo" aria-label="Titre de la vidéo (affiché dans l'intro)">
           <div class="toolbar">
-            <button class="btn ghost" id="btn-load-script" title="Charge script.json + images du dossier du projet">📥 script.json du jour</button>
-            <label class="btn ghost" title="Importer un .json ou un .txt">📄 Importer<input type="file" id="import-file" accept=".json,.txt,.md" hidden></label>
-            <button class="btn ghost" id="btn-paste">📋 Coller un texte</button>
-            <button class="btn ghost danger" id="btn-clear">🗑 Tout vider</button>
+            <button class="btn ghost" id="btn-load-script" title="Charge script.json et les images du dossier du projet">Ouvrir script.json</button>
+            <label class="btn ghost" title="Importer un .json ou un .txt">Importer un fichier<input type="file" id="import-file" accept=".json,.txt,.md" hidden></label>
+            <button class="btn ghost" id="btn-paste">Coller un texte</button>
+            <button class="btn ghost danger" id="btn-clear">Tout vider</button>
           </div>
         </div>
 
         <details class="extra-head" id="extra-head">
-          <summary class="muted small">Accroche, titre YouTube, sources…</summary>
+          <summary>Accroche, titre YouTube et sources</summary>
           <div class="grid2">
-            <div class="field"><label>Accroche (début des vidéos 9:16)</label><input id="video-hook" placeholder="Ex. : L'IA qui travaille 24 h sans pause ?"></div>
-            <div class="field"><label>Titre YouTube</label><input id="video-yt-title" placeholder="Par défaut : le titre de la vidéo"></div>
+            <div class="field"><label for="video-hook">Accroche (début des vidéos 9:16)</label><input id="video-hook" placeholder="Ex. : L'IA qui travaille 24 h sans pause ?"></div>
+            <div class="field"><label for="video-yt-title">Titre YouTube</label><input id="video-yt-title" placeholder="Par défaut : le titre de la vidéo"></div>
           </div>
           <div class="muted small" id="sources-box"></div>
         </details>
 
         <label class="dropzone" id="dropzone">
           <input type="file" id="file-input" multiple accept="image/*,video/*,.gif" hidden>
-          <div class="dz-icon">⬆</div>
-          <div><strong>Glisse tes images ou vidéos ici</strong> ou clique pour choisir</div>
-          <div class="muted small">Un slide par fichier, dans l'ordre. Tu pourras réordonner en glissant les cartes.</div>
+          <span class="dz-icon" aria-hidden="true">+</span>
+          <span><strong>Glisse tes images ou vidéos ici</strong> ou clique pour choisir</span>
+          <span class="muted small">Un slide par fichier, dans l'ordre. Tu pourras les réordonner en glissant les cartes.</span>
         </label>
 
         <div id="slides" class="slides"></div>
 
         <div class="slides-foot">
-          <button class="btn ghost" id="btn-add-text">＋ Slide texte (sans image)</button>
+          <button class="btn ghost" id="btn-add-text">Ajouter un slide texte</button>
           <span class="muted small" id="total-estimate"></span>
         </div>
       </div>
 
-      <aside class="panel">
-        <div class="card settings">
-          <h3>Réglages de la vidéo</h3>
-
-          <div class="field">
-            <label>Mode</label>
-            <div class="segmented" id="mode">
-              <button data-value="voice">🎙 Avec voix</button>
-              <button data-value="read">📖 Lecture (sans voix)</button>
-            </div>
-          </div>
-
-          <div class="field">
-            <label>Rendu</label>
-            <div class="segmented" id="renderer">
-              <button data-value="ffmpeg" title="Rapide">⚡ Rapide</button>
-              <button data-value="hyperframes" title="Animations HyperFrames (plus lent)">✨ Motion design</button>
-            </div>
-            <div class="muted small" id="renderer-hint"></div>
-          </div>
-
-          <div class="field" id="voice-field">
-            <label>Voix</label>
-            <div class="row">
-              <select id="voice"></select>
-              <button class="btn icon" id="btn-preview-voice" title="Écouter cette voix">▶</button>
-            </div>
-            <div class="muted small" id="voice-hint"></div>
-            <select id="voice_mode" style="margin-top:6px">
-              <option value="per_video">Une seule voix</option>
-              <option value="alternate">Dialogue : 2 voix qui alternent</option>
-              <option value="per_slide">Une voix différente par slide</option>
-            </select>
-          </div>
-
-          <div class="field">
-            <label>Formats</label>
-            <div class="chips" id="formats">
-              <button data-value="16:9"><b>16:9</b> YouTube</button>
-              <button data-value="9:16"><b>9:16</b> TikTok · Reels · Shorts</button>
-              <button data-value="1:1"><b>1:1</b> Instagram</button>
-            </div>
-          </div>
-
-          <div class="field">
-            <label>Thème</label>
-            <div class="themes" id="themes"></div>
-          </div>
-
-          <div class="grid2">
+      <aside class="panel" aria-label="Réglages de la vidéo">
+        <div class="console settings">
+          <div class="console-group">
             <div class="field">
-              <label>Transitions</label>
-              <select id="transitions"></select>
+              <label>Mode</label>
+              <div class="segmented" id="mode">
+                <button data-value="voice">Avec voix</button>
+                <button data-value="read">À lire, sans voix</button>
+              </div>
             </div>
             <div class="field">
-              <label>Texte à l'écran</label>
-              <select id="text_style">
-                <option value="auto">Auto</option>
-                <option value="subtitle">Sous-titres en bas</option>
-                <option value="center">Centré en grand</option>
+              <label>Rendu</label>
+              <div class="segmented" id="renderer">
+                <button data-value="ffmpeg" title="Rapide">Rapide</button>
+                <button data-value="hyperframes" title="Animations HyperFrames (plus lent)">Motion design</button>
+              </div>
+              <div class="hint" id="renderer-hint"></div>
+            </div>
+            <div class="field" id="voice-field">
+              <label for="voice">Voix</label>
+              <div class="row">
+                <select id="voice"></select>
+                <button class="btn icon" id="btn-preview-voice" title="Écouter cette voix" aria-label="Écouter cette voix">▶</button>
+              </div>
+              <div class="hint" id="voice-hint"></div>
+              <select id="voice_mode" aria-label="Nombre de voix" style="margin-top:8px">
+                <option value="per_video">Une seule voix</option>
+                <option value="alternate">Dialogue : 2 voix qui alternent</option>
+                <option value="per_slide">Une voix différente par slide</option>
               </select>
             </div>
+          </div>
+
+          <div class="console-group">
             <div class="field">
-              <label>Qualité</label>
-              <select id="resolution">
-                <option value="720">720p (rapide)</option>
-                <option value="1080">1080p (HD)</option>
-              </select>
+              <label>Formats</label>
+              <div class="formats" id="formats">
+                <button data-value="16:9"><i class="ar ar-169"></i><b>16:9</b><span>YouTube, Facebook</span></button>
+                <button data-value="9:16"><i class="ar ar-916"></i><b>9:16</b><span>Reels, TikTok, Shorts</span></button>
+                <button data-value="1:1"><i class="ar ar-11"></i><b>1:1</b><span>Instagram, LinkedIn</span></button>
+              </div>
             </div>
             <div class="field">
-              <label>Langue</label>
-              <select id="translate">
-                <option value="">Langue du script</option>
-                <option value="fr">Français</option>
-                <option value="en">Anglais (traduction auto)</option>
-                <option value="es">Espagnol (traduction auto)</option>
-                <option value="de">Allemand (traduction auto)</option>
-              </select>
-            </div>
-            <div class="field">
-              <label>Volume musique</label>
-              <input type="range" id="music_volume" min="0.05" max="0.8" step="0.05">
+              <label>Thème</label>
+              <div class="themes" id="themes"></div>
             </div>
           </div>
 
-          <div class="toggles">
-            <label class="toggle" data-only="voice"><input type="checkbox" id="karaoke"><span></span>Karaoké (mot par mot)</label>
-            <label class="toggle" data-only="voice"><input type="checkbox" id="subtitles"><span></span>Sous-titres</label>
-            <label class="toggle"><input type="checkbox" id="music"><span></span>Musique</label>
-            <label class="toggle"><input type="checkbox" id="intro"><span></span>Intro</label>
-            <label class="toggle"><input type="checkbox" id="outro"><span></span>Outro</label>
-            <label class="toggle"><input type="checkbox" id="slide_titles"><span></span>Bandeaux titres</label>
-            <label class="toggle"><input type="checkbox" id="ken_burns"><span></span>Zoom lent</label>
-            <label class="toggle"><input type="checkbox" id="progress_bar"><span></span>Barre de progression</label>
-            <label class="toggle" data-only="hf"><input type="checkbox" id="highlights"><span></span>Chiffres clés animés</label>
-            <label class="toggle"><input type="checkbox" id="hook"><span></span>Accroche en 9:16</label>
-            <label class="toggle" id="ai-toggle"><input type="checkbox" id="ai_images"><span></span>Images IA (Gemini)</label>
-          </div>
+          <details class="console-group more">
+            <summary>Plus de réglages</summary>
+            <div class="grid2">
+              <div class="field"><label for="transitions">Transitions</label><select id="transitions"></select></div>
+              <div class="field"><label for="text_style">Texte à l'écran</label>
+                <select id="text_style"><option value="auto">Auto</option><option value="subtitle">Sous-titres en bas</option><option value="center">Centré en grand</option></select></div>
+              <div class="field"><label for="resolution">Qualité</label>
+                <select id="resolution"><option value="720">720p (rapide)</option><option value="1080">1080p (HD)</option></select></div>
+              <div class="field"><label for="translate">Langue</label>
+                <select id="translate"><option value="">Langue du script</option><option value="fr">Français</option><option value="en">Anglais (traduction auto)</option><option value="es">Espagnol (traduction auto)</option><option value="de">Allemand (traduction auto)</option></select></div>
+            </div>
+            <div class="field"><label for="music_volume">Volume de la musique</label><input type="range" id="music_volume" min="0.05" max="0.8" step="0.05"></div>
+            <div class="toggles">
+              <label class="toggle" data-only="voice"><input type="checkbox" id="karaoke"><span></span>Karaoké mot par mot</label>
+              <label class="toggle" data-only="voice"><input type="checkbox" id="subtitles"><span></span>Sous-titres</label>
+              <label class="toggle"><input type="checkbox" id="music"><span></span>Musique</label>
+              <label class="toggle"><input type="checkbox" id="intro"><span></span>Intro</label>
+              <label class="toggle"><input type="checkbox" id="outro"><span></span>Outro</label>
+              <label class="toggle"><input type="checkbox" id="slide_titles"><span></span>Bandeaux titres</label>
+              <label class="toggle"><input type="checkbox" id="ken_burns"><span></span>Zoom lent</label>
+              <label class="toggle"><input type="checkbox" id="progress_bar"><span></span>Barre de progression</label>
+              <label class="toggle" data-only="hf"><input type="checkbox" id="highlights"><span></span>Chiffres clés animés</label>
+              <label class="toggle"><input type="checkbox" id="hook"><span></span>Accroche en 9:16</label>
+              <label class="toggle" id="ai-toggle"><input type="checkbox" id="ai_images"><span></span>Images IA (Gemini)</label>
+            </div>
+            <div class="field"><label for="hashtags">Hashtags de la description</label><input id="hashtags" placeholder="#tech #IA"></div>
+          </details>
 
-          <div class="field">
-            <label>Hashtags (pour la description)</label>
-            <input id="hashtags" placeholder="#tech #IA">
-          </div>
-
-          <div class="row gen-row">
-            <button class="btn ghost" id="btn-preview" title="360p, premier format seulement, pas d'historique">👀 Aperçu rapide</button>
-            <button class="btn primary big" id="btn-generate">✨ Générer la vidéo</button>
+          <div class="gen-row">
+            <button class="btn ghost" id="btn-preview" title="360p, premier format seulement, rien n'est gardé">Aperçu rapide</button>
+            <button class="btn primary big" id="btn-generate">Générer la vidéo</button>
           </div>
         </div>
 
-        <div class="card hidden" id="progress-card">
+        <div class="console hidden" id="progress-card">
           <div class="progress-head"><b id="progress-msg">En attente…</b><span id="progress-pct">0%</span></div>
           <div class="bar"><div id="progress-bar"></div></div>
           <details><summary class="muted small">Journal</summary><pre id="progress-log"></pre></details>
         </div>
 
-        <div class="card hidden" id="result-card">
-          <h3>🎉 Vidéo prête</h3>
+        <div class="console hidden" id="result-card">
+          <h3>Vidéo prête</h3>
           <div class="chips small-chips" id="result-formats"></div>
           <video id="result-video" controls playsinline></video>
           <div class="downloads" id="result-downloads"></div>
@@ -186,34 +160,31 @@
 
   <!-- ============================== ACTU AUTO ============================== -->
   <section class="tab-page" id="tab-news">
-    <div class="page-head">
-      <h2>📰 Actu automatique</h2>
-      <span class="muted">Choisis un thème : Actucast cherche les nouvelles des dernières heures sur de vrais sites, écrit le script avec les sources, puis fait la vidéo.</span>
-    </div>
+    <div class="chyron"><h1>Actu auto</h1><p>Actucast lit les nouvelles des dernières heures sur de vrais sites, écrit le script avec ses sources, puis fait la vidéo.</p></div>
     <div class="news-layout">
-      <div class="card">
-        <h3>1. Le sujet</h3>
+      <div class="news-main">
+        <h2 class="step"><span>1</span>Le sujet</h2>
         <div class="topics" id="topics"></div>
-        <div class="field"><label>… ou un sujet libre</label><input id="news-subject" placeholder="Ex. : Formule 1, cybersécurité, Apple, football…"></div>
-        <div class="grid2">
-          <div class="field"><label>Articles de moins de</label>
+        <div class="field subject"><label for="news-subject">Ou ton propre sujet, en 2 ou 3 mots</label><input id="news-subject" placeholder="Ex. : Formule 1, cybersécurité, politique Madagascar"></div>
+        <div class="grid4">
+          <div class="field"><label for="news-hours">Articles de moins de</label>
             <select id="news-hours"><option value="24">24 h</option><option value="48" selected>48 h</option><option value="72">3 jours</option><option value="168">7 jours</option></select></div>
-          <div class="field"><label>Nombre de sujets</label>
+          <div class="field"><label for="news-stories">Nombre de sujets</label>
             <select id="news-stories"><option value="">Auto (3)</option><option>2</option><option>3</option><option>4</option><option>5</option></select></div>
-          <div class="field"><label>Images</label>
-            <select id="news-images"><option value="source">Celles des articles (crédit affiché)</option><option value="ai">Générées par IA (Gemini)</option><option value="none">Fond du thème</option></select></div>
-          <div class="field"><label>Langue du script</label>
+          <div class="field"><label for="news-images">Images</label>
+            <select id="news-images"><option value="source">Photos des articles</option><option value="ai">Générées par IA</option><option value="none">Fond du thème</option></select></div>
+          <div class="field"><label for="news-lang">Langue du script</label>
             <select id="news-lang"><option value="fr">Français</option><option value="en">Anglais</option><option value="es">Espagnol</option></select></div>
         </div>
-        <label class="toggle"><input type="checkbox" id="news-search" checked><span></span>Recherche web en plus des sites (si disponible)</label>
-        <div class="muted small" id="writers-status"></div>
+        <label class="toggle"><input type="checkbox" id="news-search" checked><span></span>Recherche web en plus des sites</label>
+        <div class="hint" id="writers-status"></div>
       </div>
-      <div class="card">
-        <h3>2. Lancer</h3>
-        <p class="muted small">La vidéo utilise les réglages de l'onglet <b>Créer</b> (voix, formats, rendu, thème…).</p>
-        <button class="btn big" id="news-script">📝 Chercher et écrire le script</button>
-        <p class="muted small">… puis tu relis et modifies dans l'onglet Créer avant de générer.</p>
-        <button class="btn primary big" id="news-auto">🚀 Tout faire automatiquement</button>
+      <div class="news-side console">
+        <h2 class="step"><span>2</span>Lancer</h2>
+        <p class="muted small">La vidéo reprend les réglages de l'onglet Créer : voix, formats, rendu et thème.</p>
+        <button class="btn big" id="news-script">Chercher et écrire le script</button>
+        <p class="hint">Tu relis et modifies le script dans Créer, puis tu génères.</p>
+        <button class="btn primary big" id="news-auto">Tout faire automatiquement</button>
         <label class="toggle" id="news-publish-toggle"><input type="checkbox" id="news-publish"><span></span>Publier ensuite sur YouTube (non répertorié)</label>
         <div class="hidden" id="news-progress">
           <div class="progress-head"><b id="news-msg">…</b><span id="news-pct"></span></div>
@@ -224,85 +195,108 @@
     </div>
   </section>
 
-  <!-- ============================== HISTORIQUE ============================== -->
+  <!-- ============================== MES VIDÉOS ============================== -->
   <section class="tab-page" id="tab-history">
-    <div class="page-head">
-      <h2>Historique</h2>
-      <span class="muted">Toutes tes vidéos. « Refaire » garde la même musique et les mêmes couleurs, avec une autre voix ou un autre format si tu veux.</span>
-    </div>
+    <div class="chyron"><h1>Mes vidéos</h1><p>Publier prépare un texte adapté à chaque réseau. Refaire garde la même musique et les mêmes couleurs.</p></div>
     <div class="history-grid" id="history"></div>
   </section>
 
   <!-- ============================== RÉGLAGES ============================== -->
   <section class="tab-page" id="tab-settings">
-    <div class="page-head"><h2>Réglages</h2></div>
-    <div class="settings-grid">
-      <div class="card">
-        <h3>Logo (filigrane)</h3>
-        <p class="muted small">Affiché en haut à droite de chaque vidéo. PNG transparent conseillé.</p>
-        <div class="logo-box" id="logo-box"></div>
-        <div class="row">
-          <label class="btn">Choisir un logo<input type="file" id="logo-file" accept="image/*" hidden></label>
-          <button class="btn ghost danger" id="logo-delete">Retirer</button>
-        </div>
-      </div>
+    <div class="chyron"><h1>Réglages</h1><p>Tout reste sur ta machine. Les clés sont rangées dans le fichier .env.</p></div>
+    <div class="settings-layout">
+      <nav class="settings-nav" aria-label="Sections des réglages">
+        <a href="#set-brand">Image de marque</a>
+        <a href="#set-voices">Voix</a>
+        <a href="#set-llm">IA rédactrices</a>
+        <a href="#set-publish">Publication</a>
+      </nav>
+      <div class="settings-body">
+        <section class="set-section" id="set-brand">
+          <h2>Image de marque</h2>
+          <div class="set-row">
+            <div class="set-label"><b>Logo</b><p>Affiché en haut à droite de chaque vidéo. Un PNG transparent rend mieux.</p></div>
+            <div class="set-control">
+              <div class="logo-box" id="logo-box"></div>
+              <div class="row">
+                <label class="btn">Choisir un logo<input type="file" id="logo-file" accept="image/*" hidden></label>
+                <button class="btn ghost danger" id="logo-delete">Retirer</button>
+              </div>
+            </div>
+          </div>
+          <div class="set-row">
+            <div class="set-label"><b>Musiques</b><p>Sans musique ici, une musique originale est composée pour chaque vidéo. Sinon, l'une des tiennes est tirée au hasard. Uniquement des musiques libres de droits.</p></div>
+            <div class="set-control">
+              <div id="music-list" class="list"></div>
+              <label class="btn">Ajouter des musiques<input type="file" id="music-file" accept="audio/*" multiple hidden></label>
+            </div>
+          </div>
+        </section>
 
-      <div class="card">
-        <h3>Musiques personnelles</h3>
-        <p class="muted small">Sans musique ici, une musique originale est composée pour chaque vidéo. Si tu en ajoutes, l'une d'elles est tirée au hasard. <b>Uniquement des musiques libres de droits.</b></p>
-        <div id="music-list" class="list"></div>
-        <label class="btn">Ajouter des musiques<input type="file" id="music-file" accept="audio/*" multiple hidden></label>
-      </div>
+        <section class="set-section" id="set-voices">
+          <h2>Voix</h2>
+          <div class="set-row">
+            <div class="set-label"><b>ElevenLabs</b><p>Voix avec émotions, payant et optionnel. Sans clé, MeloTTS puis Piper sont utilisés : gratuits, en local.</p></div>
+            <div class="set-control">
+              <div class="row">
+                <input type="password" id="el-key" placeholder="sk_..." aria-label="Clé ElevenLabs">
+                <button class="btn" id="el-save">Enregistrer la clé</button>
+              </div>
+              <div class="hint" id="el-status"></div>
+            </div>
+          </div>
+          <div class="set-row stacked">
+            <div class="set-label"><b>Voix disponibles</b><p>▶ pour écouter. Les extraits ElevenLabs consomment quelques crédits. Active ou désactive les voix dans voices.json.</p></div>
+            <div class="set-control" id="voices-list"></div>
+          </div>
+        </section>
 
-      <div class="card">
-        <h3>ElevenLabs (voix avec émotions)</h3>
-        <p class="muted small">Optionnel et payant. Sans clé, MeloTTS puis Piper sont utilisés (gratuits, en local). La clé reste dans le fichier <code>.env</code> sur ta machine.</p>
-        <div class="row">
-          <input type="password" id="el-key" placeholder="sk_...">
-          <button class="btn" id="el-save">Enregistrer</button>
-        </div>
-        <div class="muted small" id="el-status"></div>
-      </div>
+        <section class="set-section" id="set-llm">
+          <h2>IA rédactrices</h2>
+          <div class="set-row stacked">
+            <div class="set-label"><b>Qui écrit les scripts et les textes des réseaux</b>
+              <p>La recherche d'articles se fait sans IA. L'IA écrit le script, les textes de publication et les traductions.
+              Elles sont essayées dans l'ordre : si une ne répond pas, la suivante prend le relais. Sans aucune, un texte simple est fait à partir des résumés.</p></div>
+            <div class="set-control">
+              <div id="llm-list"></div>
+              <div class="row end"><button class="btn primary" id="llm-save">Enregistrer les IA</button></div>
+            </div>
+          </div>
+        </section>
 
-      <div class="card wide">
-        <h3>IA rédactrices (scripts d'actu, traductions)</h3>
-        <p class="muted small">La recherche des articles se fait <b>sans IA</b> (flux RSS des sites). L'IA écrit seulement le script à partir de ces articles,
-          et peut faire une recherche web en plus (🌐). Elles sont essayées <b>dans l'ordre</b> : si une ne répond pas, la suivante prend le relais.
-          Sans aucune : script simple fait avec les résumés. Les clés restent dans <code>.env</code> sur ta machine.</p>
-        <div id="llm-list"></div>
-        <div class="row" style="justify-content:flex-end;margin-top:10px"><button class="btn primary" id="llm-save">Enregistrer</button></div>
-      </div>
-
-      <div class="card">
-        <h3>YouTube (publication)</h3>
-        <p class="muted small">Publie depuis l'Historique avec <b>ta</b> chaîne. Vidéos envoyées en <b>non répertorié</b> par défaut : tu vérifies, puis tu passes en public.</p>
-        <div id="yt-status" class="small"></div>
-        <details class="small"><summary>Comment obtenir le fichier d'identifiants (5 min, une seule fois)</summary>
-          <ol class="muted">
-            <li>Va sur console.cloud.google.com, crée un projet.</li>
-            <li>« API et services » → Bibliothèque → active <b>YouTube Data API v3</b>.</li>
-            <li>« Écran de consentement OAuth » : Externe, ajoute ton adresse Google dans « Utilisateurs test ».</li>
-            <li>« Identifiants » → Créer → ID client OAuth → <b>Application de bureau</b> → Télécharger le JSON.</li>
-            <li>Envoie ce fichier ci-dessous, puis « Se connecter ».</li>
-          </ol></details>
-        <div class="row">
-          <label class="btn ghost">Fichier d'identifiants<input type="file" id="yt-client" accept=".json" hidden></label>
-          <button class="btn" id="yt-login">Se connecter</button>
-          <button class="btn ghost danger" id="yt-logout">Déconnecter</button>
-        </div>
-      </div>
-
-      <div class="card wide">
-        <h3>Voix disponibles</h3>
-        <p class="muted small">▶ pour écouter. Les extraits ElevenLabs consomment quelques crédits. Active/désactive les voix dans <code>voices.json</code>.</p>
-        <div id="voices-list"></div>
+        <section class="set-section" id="set-publish">
+          <h2>Publication</h2>
+          <div class="set-row">
+            <div class="set-label"><b>Instagram, TikTok, Facebook, LinkedIn, X</b><p>Dans Mes vidéos, « Publier » prépare un texte adapté à chaque réseau, avec la bonne vidéo à télécharger. Tu copies, tu colles, tu postes.</p></div>
+            <div class="set-control"><p class="hint">Rien à configurer.</p></div>
+          </div>
+          <div class="set-row">
+            <div class="set-label"><b>YouTube</b><p>Envoi direct depuis Actucast sur ta chaîne, en non répertorié par défaut : tu vérifies, puis tu passes en public.</p></div>
+            <div class="set-control">
+              <div id="yt-status" class="small"></div>
+              <div class="row wrap">
+                <label class="btn ghost">Fichier d'identifiants<input type="file" id="yt-client" accept=".json" hidden></label>
+                <button class="btn" id="yt-login">Se connecter</button>
+                <button class="btn ghost danger" id="yt-logout">Déconnecter</button>
+              </div>
+              <details class="small howto"><summary>Obtenir le fichier d'identifiants (5 min, une seule fois)</summary>
+                <ol class="muted">
+                  <li>Va sur console.cloud.google.com et crée un projet.</li>
+                  <li>« API et services », Bibliothèque : active YouTube Data API v3.</li>
+                  <li>« Écran de consentement OAuth » : Externe, ajoute ton adresse Google dans « Utilisateurs test ».</li>
+                  <li>« Identifiants », Créer, ID client OAuth, Application de bureau, puis Télécharger le JSON.</li>
+                  <li>Envoie ce fichier ici, puis « Se connecter ».</li>
+                </ol></details>
+            </div>
+          </div>
+        </section>
       </div>
     </div>
   </section>
 </main>
 
-<div class="modal hidden" id="modal"><div class="modal-box"><button class="modal-close" id="modal-close">✕</button><div id="modal-body"></div></div></div>
-<div class="toast hidden" id="toast"></div>
+<div class="modal hidden" id="modal" role="dialog" aria-modal="true"><div class="modal-box"><button class="modal-close" id="modal-close" aria-label="Fermer">✕</button><div id="modal-body"></div></div></div>
+<div class="toast hidden" id="toast" role="status"></div>
 <audio id="audio-player" hidden></audio>
 <script src="/static/app.js"></script>
 </body>
