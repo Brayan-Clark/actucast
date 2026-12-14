@@ -55,16 +55,91 @@ def load_topic(key):
     return d
 
 
-def custom_topic(subject):
-    """Sujet libre (« la Formule 1 ») : pas de flux RSS dédiés -> Google Actualités + recherche Gemini."""
-    q = urllib.parse.quote(subject)
-    return {"key": re.sub(r"[^\w]+", "_", subject.lower()).strip("_")[:30] or "sujet", "name": subject,
-            "title": f"L'actu : {subject}", "description": f"Les dernières nouvelles sur : {subject}",
-            "keywords": [w for w in re.findall(r"\w+", subject.lower()) if w not in STOP],
-            "feeds": [f"https://news.google.com/rss/search?q={q}+when:2d&hl=fr&gl=FR&ceid=FR:fr",
+# mots d'une demande qui ne servent à rien pour chercher (« les dernières nouvelles sur ... »)
+FILLER = set("""dernier derniere dernière derniers dernieres dernières nouvel nouvelle nouvelles nouveau nouveaux news
+actu actus actualite actualité actualites actualités info infos information informations aujourd hui jour jours
+semaine semaines récent récente récentes recent recents quoi neuf parle parler sujet sujets vidéo video résumé resume
+fais faire donne donner veux voudrais svp stp latest est-ce passe passé quel quelle quels quelles monde"""
+             .split())
+
+
+def subject_keywords(subject):
+    """« Les dernier nouvel et polique a Madagascar » -> ["polique", "Madagascar"] (mots utiles, ordre gardé)."""
+    out = []
+    for w in re.findall(r"[\w'’-]+", subject):
+        w = re.sub(r"^[LlDdJjNnMmSsTtCcQq]u?[’']", "", w.strip("'’-"))  # l'IA -> IA, qu'il -> il
+        low = w.lower()
+        if (len(low) > 1 or low.isdigit()) and low not in STOP and low not in FILLER \
+                and low not in [x.lower() for x in out]:
+            out.append(w if w[:1].isupper() or w.isupper() else low)
+    return out
+
+
+def subject_queries(subject):
+    """Requêtes à essayer, de la plus précise à la plus large."""
+    kw = subject_keywords(subject) or [subject.strip()]
+    queries = [" ".join(kw)]
+    if len(kw) > 1:
+        queries.append(max(kw, key=lambda w: (w[:1].isupper(), len(w))))  # nom propre / mot le plus précis
+    return list(dict.fromkeys(q for q in queries if q))
+
+
+def custom_topic(subject, query=None, hours=48):
+    """Sujet libre (« la Formule 1 ») : Google Actualités + Bing Actualités avec les mots-clés du sujet."""
+    query = query or subject_queries(subject)[0]
+    q = urllib.parse.quote(query)
+    days = max(1, round(hours / 24))
+    return {"key": re.sub(r"[^\w]+", "_", query.lower()).strip("_")[:30] or "sujet", "name": subject,
+            "query": query, "title": f"L'actu : {query}", "description": f"Les dernières nouvelles sur : {subject}",
+            "keywords": [w.lower() for w in subject_keywords(query)],
+            "feeds": [f"https://news.google.com/rss/search?q={q}+when:{days}d&hl=fr&gl=FR&ceid=FR:fr",
                       f"https://www.bing.com/news/search?q={q}&format=rss&setlang=fr&cc=FR"],
-            "hashtags": ["#" + re.sub(r"\W", "", subject.title()), "#actu"], "stories": 3,
-            "tone": "clair et dynamique, tutoiement", "custom": True}
+            "hashtags": ["#" + re.sub(r"\W", "", w.title()) for w in subject_keywords(query)[:3]] + ["#actu"],
+            "stories": 3, "tone": "clair et dynamique, tutoiement", "custom": True}
+
+
+QUERY_SCHEMA = {"type": "object", "properties": {"queries": {"type": "array", "items": {"type": "string"}}},
+                "required": ["queries"]}
+
+
+def llm_queries(subject, writers=None, models=None, log=print):
+    """L'IA reformule le sujet en 1 à 3 requêtes de recherche d'actualité (et corrige les fautes)."""
+    if not llm.available(writers):
+        return []
+    try:
+        out, _ = llm.call_json(
+            "Transforme cette demande en 1 à 3 requêtes courtes (2 à 4 mots) pour un moteur de recherche "
+            "d'actualités, de la plus précise à la plus large. Corrige les fautes d'orthographe. "
+            f"Langue de la demande. Demande : « {subject} »", QUERY_SCHEMA, writers=writers, models=models,
+            timeout=120, log=lambda *_: None)
+        return [q.strip() for q in out.get("queries", []) if q.strip()][:3]
+    except (llm.LLMError, ValueError):
+        return []
+
+
+def find_custom(subject, hours, writers=None, models=None, log=print):
+    """Essaie plusieurs formulations du sujet libre jusqu'à trouver des articles. Renvoie (topic, groupes)."""
+    tried = []
+
+    def attempt(query, h):
+        key = (query.lower(), h)
+        if key in tried:
+            return None, []
+        tried.append(key)
+        topic = custom_topic(subject, query, h)
+        return topic, collect(topic, h, log)
+
+    for q in subject_queries(subject)[:1]:
+        topic, groups = attempt(q, hours)
+        if groups:
+            return topic, groups
+    log("   aucun article avec ces mots : l'IA reformule le sujet")
+    for q in llm_queries(subject, writers, models, log) + subject_queries(subject)[1:]:
+        for h in (hours, max(hours, 24 * 7)):
+            topic, groups = attempt(q, h)
+            if groups:
+                return topic, groups
+    return custom_topic(subject, hours=hours), []
 
 
 # ---------------------------------------------------------------- réseau
@@ -202,7 +277,7 @@ def score_group(g, keywords, now):
 
 
 def collect(topic, hours=48, log=print):
-    log(f"🔎 Recherche « {topic['name']} » dans {len(topic['feeds'])} sources (dernières {hours} h)")
+    log(f"🔎 Recherche « {topic.get('query') or topic['name']} » dans {len(topic['feeds'])} sources (dernières {hours} h)")
     with ThreadPoolExecutor(max_workers=8) as pool:
         lists = list(pool.map(lambda u: fetch_feed(u, log), topic["feeds"]))
     now = datetime.datetime.now(datetime.timezone.utc)
@@ -360,6 +435,7 @@ SCRIPT_SCHEMA = {
     "type": "object",
     "properties": {
         "youtube_title": {"type": "string"},
+        "video_title": {"type": "string"},
         "hook": {"type": "string"},
         "summary": {"type": "string"},
         "hashtags": {"type": "array", "items": {"type": "string"}},
@@ -407,6 +483,7 @@ RÈGLES :
 - "image_prompt" : description en anglais d'une illustration sans texte pour ce slide.
 - "hook" : phrase d'accroche de 4 à 9 mots pour les 2 premières secondes (TikTok), qui donne envie de rester.
 - "youtube_title" : titre YouTube accrocheur mais honnête (70 caractères max).
+- "video_title" : titre court affiché en grand dans l'intro (2 à 5 mots, orthographe correcte), ex. « L'actu {topic['name'] if not topic.get('custom') else 'du sujet'} ».
 - "summary" : une phrase qui résume la vidéo. "hashtags" : 3 à 6 hashtags.
 - {emo}"""
 
@@ -435,14 +512,16 @@ def fallback_script(topic, groups, n_stories):
 def build(topic_key=None, *, subject=None, hours=48, stories=None, lang="fr", images="source", emotions=False,
           search="auto", writers=None, models=None, out_dir=None, log=print):
     """Fait tout jusqu'au script.json. Renvoie le chemin du script.json créé."""
-    topic = custom_topic(subject) if subject else load_topic(topic_key)
+    if subject:
+        topic, groups = find_custom(subject, hours, writers, models, log)
+    else:
+        topic = load_topic(topic_key)
+        groups = collect(topic, hours, log)
     n_stories = int(stories or topic.get("stories", 3))
-    groups = collect(topic, hours, log)
-    if not groups and subject:
-        log("   aucun article : on élargit à 7 jours")
-        groups = collect(topic, 24 * 7, log)
     if not groups:
-        raise RuntimeError("Aucun article récent trouvé pour ce thème. Essaie une durée plus longue (ex. 72 h).")
+        raise RuntimeError("Aucun article trouvé. " + (
+            "Essaie avec 2 ou 3 mots-clés simples (ex. « politique Madagascar »)." if subject
+            else "Essaie une durée plus longue (ex. 72 h)."))
 
     # les meilleurs sujets, et pour chacun l'article principal (+ 1 autre source si possible)
     candidates = groups[:max(8, n_stories * 3)]
@@ -541,7 +620,8 @@ def build(topic_key=None, *, subject=None, hours=48, stories=None, lang="fr", im
                 for w in web_links[:5] if w["url"] not in known]
     tags = [t if t.startswith("#") else "#" + t for t in (data.get("hashtags") or topic.get("hashtags", []))]
     project = {
-        "title": topic["title"], "youtube_title": data.get("youtube_title") or topic["title"],
+        "title": (data.get("video_title") or topic["title"]) if topic.get("custom") else topic["title"],
+        "youtube_title": data.get("youtube_title") or topic["title"],
         "hook": data.get("hook", ""), "description": data.get("summary", ""), "hashtags": tags[:6],
         "name": topic["key"], "lang": lang, "topic": topic["key"], "sources": sources,
         "options": {k: v for k, v in {"theme": topic.get("theme"), "ai_images": True if images == "ai" else None}.items() if v},
