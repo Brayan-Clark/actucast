@@ -225,3 +225,11 @@ avec le CLI `gemini-api` (déjà installé sur ta machine). Images en cache. Sin
   Vitesse réglable (`reading_speed` dans `config.json`).
 - `--seed <n>` refait exactement les mêmes choix aléatoires (musique, couleurs, transitions).
 - 720p est ~2× plus rapide que 1080p.
+
+## 📄 Licence
+
+[MIT](LICENSE) — libre d'utiliser, modifier et partager, en gardant la mention de copyright.
+Le rendu motion design utilise [HyperFrames](https://github.com/heygen-com/hyperframes) (Apache 2.0) et
+[GSAP](https://gsap.com) (licence GSAP, gratuite), installés à part par `./setup.sh`.
+Les voix Piper / MeloTTS et les images des articles gardent leurs propres licences.
+

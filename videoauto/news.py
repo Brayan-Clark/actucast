@@ -262,22 +262,52 @@ class _ArticleParser(HTMLParser):
             self._buf.append(data)
 
 
+def _ld_images(page):
+    """Images déclarées dans les données structurées (JSON-LD) de la page."""
+    out = []
+    for block in re.findall(r'<script[^>]+application/ld\+json[^>]*>(.*?)</script>', page, re.S | re.I):
+        for m in re.finditer(r'"(?:image|thumbnailUrl)"\s*:\s*(\{[^{}]*\}|\[[^\]]*\]|"[^"]+")', block):
+            out += re.findall(r'https?://[^"\s]+', m.group(1).replace("\\/", "/"))
+    return out
+
+
 def read_article(a, max_chars=2500):
-    """Ajoute le texte de l'article et son image principale (og:image)."""
-    if "google.com" in urllib.parse.urlparse(a["link"]).netloc:
-        return a  # liens Google Actualités : redirection non lisible, on garde le résumé
+    """Ajoute le texte de l'article et ses images candidates (og:image, twitter:image, JSON-LD)."""
+    if "news.google." in urllib.parse.urlparse(a["link"]).netloc:
+        return a  # redirection Google Actualités non lisible : voir resolve_google()
     try:
         data, charset, final = http_get(a["link"], timeout=12)
+        page = data.decode(charset, errors="replace")
         p = _ArticleParser()
-        p.feed(data.decode(charset, errors="replace"))
+        p.feed(page)
         text = " ".join(p.paras)
-        if len(text) > len(a["summary"]):
+        if len(text) > len(a.get("summary", "")):
             a["text"] = text[:max_chars]
-        img = p.meta.get("og:image") or p.meta.get("twitter:image")
-        if img:
-            a["image"] = urllib.parse.urljoin(final, img)
+        if not a.get("title") and p.meta.get("og:title"):
+            a["title"] = html.unescape(p.meta["og:title"]).strip()
+        if not a.get("summary") and p.meta.get("og:description"):
+            a["summary"] = html.unescape(p.meta["og:description"]).strip()[:700]
+        found = [p.meta.get("og:image"), p.meta.get("twitter:image")] + _ld_images(page)
+        imgs = [urllib.parse.urljoin(final, u) for u in found if u]
+        a["images"] = list(dict.fromkeys(([a["image"]] if a.get("image") else []) + imgs))
+        if a["images"]:
+            a["image"] = a["images"][0]
     except Exception:  # noqa: BLE001 - article illisible : on garde le résumé du flux
         pass
+    return a
+
+
+def resolve_google(a, log=print):
+    """Lien Google Actualités (redirection illisible) -> même article retrouvé par son titre sur Bing Actualités."""
+    if "news.google." not in a["link"]:
+        return a
+    title = re.sub(r"\s+-\s+[^-]{2,40}$", "", a["title"]).strip()
+    q = urllib.parse.quote(title[:150])
+    for b in fetch_feed(f"https://www.bing.com/news/search?q={q}&format=rss&setlang=fr&cc=FR", log=lambda *_: None)[:5]:
+        wt, wb = words(title), words(b["title"])
+        if wt and len(wt & wb) / len(wt) >= 0.6:
+            a.update(link=b["link"], host=b["host"], image=a.get("image") or b.get("image"))
+            return a
     return a
 
 
@@ -290,8 +320,9 @@ def download_image(url, dest_dir, min_width=500):
 
         from PIL import Image
         img = Image.open(BytesIO(data))
-        if img.width < min_width:
-            return None
+        ratio = img.width / max(1, img.height)
+        if img.width < min_width or img.height < 280 or not 0.5 <= ratio <= 2.4:
+            return None  # icône, logo ou bannière
         img = img.convert("RGB")
         if img.width > 2400:
             img = img.resize((2400, round(img.height * 2400 / img.width)), Image.LANCZOS)
@@ -301,6 +332,26 @@ def download_image(url, dest_dir, min_width=500):
         return path
     except Exception:  # noqa: BLE001
         return None
+
+
+def find_image(articles, img_dir, taken=()):
+    """1re image utilisable parmi les articles cités, puis parmi les autres sites qui traitent la même nouvelle.
+    Évite de réutiliser une image déjà prise par un autre slide (sauf s'il n'y a rien d'autre)."""
+    fallback = None
+    for a in articles:
+        for url in a.get("images") or ([a["image"]] if a.get("image") else []):
+            path = download_image(url, img_dir)
+            if path and path not in taken:
+                return path, a["source"]
+            fallback = fallback or (path and (path, a["source"]))
+    for a in articles:
+        for alt in a.get("alternates") or []:
+            read_article(resolve_google(alt, lambda *_: None))
+            for url in alt.get("images") or ([alt["image"]] if alt.get("image") else []):
+                path = download_image(url, img_dir)
+                if path and path not in taken:
+                    return path, alt["source"]
+    return fallback
 
 
 # ---------------------------------------------------------------- écriture du script
@@ -398,10 +449,12 @@ def build(topic_key=None, *, subject=None, hours=48, stories=None, lang="fr", im
     stories_list = []
     for g in candidates:  # article principal du sujet : de préférence un lien lisible (pas une redirection Google)
         readable = [a for a in g["items"] if "news.google." not in a["link"]]
-        stories_list.append((readable or g["items"])[0])
+        main = (readable or g["items"])[0]
+        main["alternates"] = [a for a in g["items"] if a is not main][:6]  # même nouvelle, autres sites
+        stories_list.append(main)
     log(f"📰 Lecture de {len(stories_list)} articles")
     with ThreadPoolExecutor(max_workers=6) as pool:
-        stories_list = list(pool.map(read_article, stories_list))
+        stories_list = list(pool.map(lambda a: read_article(resolve_google(a, log)), stories_list))
     for i, a in enumerate(stories_list[:6], 1):
         log(f"   {i}. [{a['source']}] {a['title'][:90]}")
 
@@ -413,6 +466,23 @@ def build(topic_key=None, *, subject=None, hours=48, stories=None, lang="fr", im
             f"sur : {topic.get('description', topic['name'])} ? Donne les faits précis (qui, quoi, quand, chiffres) "
             "et l'URL de la source de chaque fait. Réponds en texte court, sans introduction.",
             writers=writers, models=models, log=log)
+        known = {a["link"] for a in stories_list}
+        extra = []
+        for w in web_links[:6]:
+            path = urllib.parse.urlparse(w["url"]).path.strip("/")
+            if w["url"] in known or path.count("/") < 1 and len(path) < 25:
+                continue  # page d'accueil ou rubrique, pas un article
+            extra.append({"title": w.get("title") or "", "link": w["url"], "summary": "", "image": None,
+                          "date": datetime.datetime.now(datetime.timezone.utc), "alternates": [],
+                          "host": urllib.parse.urlparse(w["url"]).netloc.replace("www.", "")})
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            extra = list(pool.map(read_article, extra))
+        for a in extra:
+            if a.get("title") and (a.get("text") or a.get("summary")):
+                a["source"] = a["host"]
+                stories_list.append(a)
+        if extra:
+            log(f"   + {sum(1 for a in extra if a in stories_list)} articles lus depuis la recherche web")
 
     today = datetime.date.today()
     from .cards import date_fr
@@ -438,7 +508,7 @@ def build(topic_key=None, *, subject=None, hours=48, stories=None, lang="fr", im
     img_dir = os.path.join(out_dir, "images")
     os.makedirs(out_dir, exist_ok=True)
 
-    used, slides = [], []
+    used, slides, taken = [], [], set()
     for s in data["slides"]:
         src_ids = [i for i in (s.get("sources") or []) if isinstance(i, int) and 1 <= i <= len(stories_list)]
         for i in src_ids:
@@ -448,13 +518,16 @@ def build(topic_key=None, *, subject=None, hours=48, stories=None, lang="fr", im
                  "highlight": (s.get("highlight") or "").strip(), "image_prompt": (s.get("image_prompt") or "").strip(),
                  "sources": [stories_list[i - 1]["link"] for i in src_ids]}
         if images == "source":
-            for i in src_ids:
-                path = download_image(stories_list[i - 1].get("image"), img_dir)
-                if path:
-                    slide["image"] = os.path.relpath(path, out_dir)
-                    slide["image_credit"] = stories_list[i - 1]["source"]
-                    break
+            found = find_image([stories_list[i - 1] for i in src_ids], img_dir, taken)
+            if found:
+                path, credit = found
+                taken.add(path)
+                slide["image"] = os.path.relpath(path, out_dir)
+                slide["image_credit"] = credit
         slides.append(slide)
+    missing = sum(1 for s in slides[1:-1] if not s.get("image")) if images == "source" else 0
+    if missing:
+        log(f"   🖼  {missing} slide(s) sans photo d'article → fond du thème (ou image IA si l'option est activée)")
     # l'intro reprend l'image du premier sujet
     if images == "source" and slides and not slides[0].get("image"):
         first = next((s for s in slides[1:] if s.get("image")), None)
