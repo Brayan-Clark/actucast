@@ -1,63 +1,166 @@
-# 🎬 Actucast
+<div align="center">
 
-**L'actu du jour en vidéo, automatiquement.** Choisis un thème : Actucast trouve les vraies nouvelles des dernières
-heures, écrit le script avec ses sources, et fabrique la vidéo prête à poster.
+<img src="docs/images/banner.png" alt="Actucast : la même vidéo en 16:9, 9:16 et 1:1" width="100%">
 
-- Actu automatique : flux RSS de vrais sites → script écrit par l'IA de ton choix (Gemini, Claude, Codex, OpenRouter,
-  Ollama…) uniquement avec les faits trouvés → sources dans la description
-- Voix (ElevenLabs, MeloTTS, Piper), dialogue à deux voix, traduction, sous-titres karaoké, musique originale
-- Rendu rapide (ffmpeg) ou « motion design » avec [HyperFrames](https://github.com/heygen-com/hyperframes) (Apache 2.0)
-- Formats YouTube / TikTok / Instagram, miniature, chapitres, aperçu rapide, publication YouTube
-- Ou simplement : tes images + tes textes → vidéo
+# Actucast
 
-Tout tourne **en local** dans le dossier du projet (environnements virtuels `.venv/` et `.venv-melo/`).
-Seul ffmpeg est un outil système.
+**L'actu du jour en vidéo, automatiquement.**<br>
+Choisis un thème : Actucast trouve les vraies nouvelles des dernières heures, écrit le script avec ses sources,
+fabrique la vidéo (voix, musique, sous-titres, motion design) et prépare le texte de chaque réseau social.
+
+[![Licence MIT](https://img.shields.io/badge/licence-MIT-ffc53d?style=flat-square)](LICENSE)
+![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-1b2a42?style=flat-square&logo=python&logoColor=white)
+![ffmpeg](https://img.shields.io/badge/ffmpeg-requis-1b2a42?style=flat-square&logo=ffmpeg&logoColor=white)
+![Local](https://img.shields.io/badge/tourne-en%20local-47d4a0?style=flat-square)
+![Linux](https://img.shields.io/badge/Linux-ok-1b2a42?style=flat-square&logo=linux&logoColor=white)
+
+</div>
+
+<table>
+<tr>
+<td width="34%" align="center"><img src="docs/images/demo-9x16.gif" alt="Extrait d'une vidéo 9:16 en motion design" width="260"></td>
+<td>
+
+### En une phrase
+
+Tu choisis **« Tech & IA »** et tu cliques sur **Tout faire automatiquement**. Quelques minutes plus tard, tu as :
+
+- une vidéo **16:9** pour YouTube, une **9:16** pour Reels, TikTok et Shorts, une **1:1** pour LinkedIn ;
+- une voix naturelle, des sous-titres karaoké, une musique originale et des titres animés ;
+- les **sources** de chaque information, citées dans la description ;
+- un **texte prêt à coller** pour YouTube, Instagram, TikTok, Facebook, LinkedIn et X.
+
+Tu peux aussi partir de **tes images et de tes textes** : un slide par image, et Actucast fait le montage.
+
+</td>
+</tr>
+</table>
 
 ---
 
-## 🚀 Démarrage
+## Sommaire
+
+- [Fonctionnalités](#fonctionnalités)
+- [Aperçu de l'interface](#aperçu-de-linterface)
+- [Démarrage rapide](#démarrage-rapide)
+- [Comment ça marche](#comment-ça-marche)
+- [L'interface web](#linterface-web)
+- [En ligne de commande](#en-ligne-de-commande)
+- [Actu automatique](#actu-automatique)
+- [Publier sur les réseaux](#publier-sur-les-réseaux)
+- [Rendu motion design](#rendu-motion-design-hyperframes)
+- [Voix](#voix)
+- [Donner un projet](#donner-un-projet)
+- [Personnalisation](#personnalisation)
+- [Automatiser](#automatiser)
+- [Structure du projet](#structure-du-projet)
+- [Vie privée et données](#vie-privée-et-données)
+- [Feuille de route](#feuille-de-route)
+- [Contribuer](#contribuer)
+- [Licence et crédits](#licence-et-crédits)
+
+---
+
+## Fonctionnalités
+
+| | |
+|---|---|
+| 📰 **Actu automatique** | Flux RSS de vrais sites, tri des sujets les plus repris, lecture des articles, script écrit **uniquement avec les faits trouvés**, sources citées. Thèmes prêts à l'emploi ou sujet libre (« Formule 1 », « politique Madagascar »…). |
+| ✍️ **L'IA de ton choix** | Gemini, Claude, Codex, OpenRouter, OpenAI, Mistral, DeepSeek, Groq, ou en local avec Ollama et LM Studio. Si une IA ne répond pas, la suivante prend le relais. Sans IA, un script simple est fait à partir des résumés. |
+| 🎙 **Voix** | ElevenLabs (émotions), MeloTTS et Piper (gratuits, en local). Une voix, un dialogue à deux voix, ou une voix par slide. Traduction automatique en anglais, espagnol et allemand. |
+| 🎬 **Deux rendus** | **Rapide** avec ffmpeg, ou **motion design** avec [HyperFrames](https://github.com/heygen-com/hyperframes) : titres animés mot à mot, chiffres clés, karaoké, transitions. |
+| 📐 **Tous les formats** | 16:9, 9:16 et 1:1 en un seul rendu. Il manque un format ? On l'ajoute plus tard, avec la même voix et la même musique, sans tout refaire. |
+| 📣 **Kit de publication** | Un texte adapté à chaque réseau (longueur, ton, hashtags, liens), avec compteurs de caractères et boutons Copier. Envoi direct sur YouTube. |
+| 🖼 **Images** | Photos des articles avec leur crédit, images générées par IA, ou fonds du thème. Images et vidéos à toi, glissées dans l'éditeur. |
+| 🧰 **Pratique** | Aperçu rapide en 20 s, historique, « Refaire » avec une autre voix, miniatures, sous-titres `.srt`, chapitres YouTube, son normalisé à -14 LUFS. |
+| 🔒 **Local** | Tout tourne sur ta machine. Les clés restent dans `.env`. Seules les IA en ligne que tu choisis reçoivent le texte des articles. |
+
+## Aperçu de l'interface
+
+<table>
+<tr>
+<td width="50%"><img src="docs/images/actu.png" alt="Onglet Actu auto : choix du thème et lancement"><br><sub><b>Actu auto</b> : un thème ou ton sujet, puis un clic.</sub></td>
+<td width="50%"><img src="docs/images/creer.png" alt="Onglet Créer : éditeur de slides et réglages de la vidéo"><br><sub><b>Créer</b> : relis le script, change une image, choisis la voix et les formats.</sub></td>
+</tr>
+<tr>
+<td width="50%"><img src="docs/images/kit.png" alt="Kit de publication : texte Instagram avec hashtags et vidéo 9:16"><br><sub><b>Publier</b> : un texte par réseau, prêt à copier, et la bonne vidéo à télécharger.</sub></td>
+<td width="50%"><img src="docs/images/reglages.png" alt="Réglages : liste des IA rédactrices dans l'ordre d'essai"><br><sub><b>Réglages</b> : les IA rédactrices, dans l'ordre où elles sont essayées.</sub></td>
+</tr>
+</table>
+
+<p align="center"><img src="docs/images/formats.png" alt="Une image de la même vidéo en 16:9, 9:16 et 1:1" width="100%"><br>
+<sub>La même vidéo, rendue en 16:9, 9:16 et 1:1 (images de démonstration du dossier <code>images/</code>).</sub></p>
+
+## Démarrage rapide
+
+**Il te faut** : Linux (testé sur Linux Mint 22, base Ubuntu 24.04), Python 3.10 ou plus récent, ffmpeg.
+En option : Node.js 22.19+ pour le rendu motion design, et une IA rédactrice pour l'actu automatique (voir plus bas).
 
 ```bash
-sudo apt install ffmpeg     # si pas déjà installé
-./setup.sh                  # installe tout (une seule fois) — ./setup.sh --no-melo pour une version légère
-./web.sh                    # ouvre l'interface dans le navigateur  ← le plus simple
+git clone https://github.com/Brayan-Clark/actucast.git
+cd actucast
+sudo apt install ffmpeg      # si ce n'est pas déjà fait
+./setup.sh                   # installe tout, une seule fois (./setup.sh --no-melo : version légère, ~2 Go de moins)
+./web.sh                     # ouvre l'interface dans le navigateur
 ```
 
-## 🖥 L'interface web (`./web.sh`)
+Première vidéo en 1 minute : onglet **Créer**, bouton **Ouvrir script.json** (un projet de démo est fourni), puis **Générer la vidéo**.
 
-- **Créer** : glisse tes images/vidéos, écris le texte sous chacune, réordonne en glissant les cartes,
-  choisis le mode, la voix, les formats, le thème… puis **Générer**. Le brouillon est gardé même si tu fermes la page.
-  - *📥 script.json du jour* : charge le `script.json` du projet avec ses images
-  - *📋 Coller un texte* : colle un JSON ou du texte simple (un paragraphe = un slide)
-- **📰 Actu auto** : choisis un thème (ou écris un sujet libre), puis *Chercher et écrire le script* (tu relis dans Créer)
-  ou *Tout faire automatiquement* (script + vidéo, et publication YouTube si tu veux).
-- **Créer** → *Rendu* : ⚡ Rapide (ffmpeg) ou ✨ Motion design (HyperFrames). *👀 Aperçu rapide* : 360p en ~20 s.
-- **Historique** : revoir, télécharger, **Modifier** (recharge le projet dans l'éditeur), **Refaire** (autre voix/format/thème,
-  même musique), **📤 YouTube**, supprimer.
-- **Réglages** : logo en filigrane, tes musiques, clé ElevenLabs, connexion YouTube, écouter les voix.
+`./setup.sh` crée tout **dans le dossier du projet** : `.venv/` (Python), `.venv-melo/` (MeloTTS), `voices/` (voix Piper),
+`.hyperframes/` (motion design). Rien n'est installé ailleurs, à part ffmpeg.
 
-L'interface n'est accessible que depuis ta machine (127.0.0.1).
+## Comment ça marche
 
-## ⌨️ En ligne de commande (`./run.sh`)
+```mermaid
+flowchart LR
+    A[Thème ou sujet libre] --> B[Flux RSS<br>Google et Bing Actualités]
+    B --> C[Tri des sujets<br>mots-clés, récence,<br>nombre de sites]
+    C --> D[Lecture des articles<br>texte et photo]
+    W[Recherche web<br>optionnelle] --> E
+    D --> E[Script écrit par l'IA<br>faits uniquement,<br>sources citées]
+    E --> F[Voix et timings<br>mot par mot]
+    F --> G{Rendu}
+    G -->|Rapide| H[ffmpeg]
+    G -->|Motion design| I[HyperFrames<br>HTML + GSAP]
+    H --> J[16:9, 9:16, 1:1<br>miniature, .srt,<br>description]
+    I --> J
+    J --> K[Kit de publication<br>un texte par réseau]
+```
+
+La recherche des articles **n'utilise aucune IA** : ce sont les flux RSS des sites, gratuits et toujours disponibles.
+L'IA n'intervient que pour écrire : le script, les textes des réseaux et les traductions.
+
+## L'interface web
+
+`./web.sh` ouvre l'interface sur `http://127.0.0.1:7860`, accessible depuis ta machine uniquement.
+
+- **Actu auto** : choisis un thème ou écris ton sujet en 2 ou 3 mots. *Chercher et écrire le script* te laisse relire
+  dans Créer ; *Tout faire automatiquement* va jusqu'à la vidéo (et la publication YouTube si tu veux).
+- **Créer** : glisse tes images ou vidéos, écris le texte sous chacune, réordonne en glissant les cartes. Choisis le mode
+  (avec voix, ou à lire), le rendu, la voix, les formats et le thème. *Aperçu rapide* : 360p en 20 secondes environ.
+  Le brouillon est gardé même si tu fermes la page.
+- **Mes vidéos** : revoir, télécharger, **Publier** (kit des réseaux), **Modifier** (recharge le projet), **Refaire**
+  (autre voix, autre thème, même musique), **+ 9:16** pour ajouter un format manquant.
+- **Réglages** : logo en filigrane, tes musiques, clé ElevenLabs, IA rédactrices, connexion YouTube, écoute des voix.
+
+## En ligne de commande
 
 ```bash
 ./run.sh                                  # script.json -> vidéo
 ./run.sh mon_dossier/                     # un dossier d'images + texte.txt
-./run.sh mon_dossier/ --mode read         # SANS VOIX : texte à lire + musique
+./run.sh mon_dossier/ --mode read         # sans voix : texte à lire + musique
 ./run.sh --format all                     # 16:9 + 9:16 + 1:1 d'un coup
-./run.sh --format 9:16 --progress-bar     # spécial TikTok/Reels/Shorts
 ./run.sh --theme neon --res 1080          # thème + qualité HD
-./run.sh --history                        # liste des vidéos
-./run.sh --redo 1 --voice Tom             # refaire la dernière avec une autre voix
-./run.sh --watch                          # génère automatiquement tout ce qui arrive dans inbox/
-./run.sh --news tech_ia                   # actu du jour -> script -> vidéo
-./run.sh --subject "Formule 1" --script-only   # sujet libre, s'arrête au script pour le relire
 ./run.sh --renderer hyperframes           # rendu motion design
 ./run.sh --preview                        # aperçu rapide (360p, pas d'historique)
 ./run.sh --voice-mode alternate           # dialogue : deux voix en alternance
 ./run.sh --lang en                        # traduit le projet et le lit avec une voix anglaise
+./run.sh --news tech_ia                   # actu du jour -> script -> vidéo
+./run.sh --subject "Formule 1" --script-only   # sujet libre, s'arrête au script pour le relire
+./run.sh --history                        # liste des vidéos
+./run.sh --redo 1 --voice Tom             # refaire la dernière avec une autre voix
 ./run.sh --publish-only 1                 # publie la dernière vidéo sur YouTube (non répertoriée)
-./daily.sh                                # la vidéo d'actu quotidienne (pour cron)
+./run.sh --watch                          # génère tout ce qui arrive dans inbox/
 ./run.sh --help                           # toutes les options
 ```
 
@@ -65,17 +168,93 @@ Chaque vidéo a son dossier `output/<date>_<nom>/` :
 
 | Fichier | Contenu |
 |---|---|
-| `video_16x9.mp4`, `video_9x16.mp4`, `video_1x1.mp4` | les vidéos (son normalisé à -14 LUFS, le standard des plateformes) |
-| `miniature_16x9.png` (+ autres formats) | miniature YouTube / couverture |
+| `video_16x9.mp4`, `video_9x16.mp4`, `video_1x1.mp4` | les vidéos, son normalisé à -14 LUFS (le standard des plateformes) |
+| `miniature_16x9.png` (et autres formats) | miniature YouTube, couverture |
 | `sous-titres.srt` | sous-titres à importer sur YouTube |
-| `description.txt` | titre, date, **chapitres** horodatés, hashtags |
-| `sources/` | copie du projet (pour « Refaire ») |
+| `description.txt` | titre, date, **chapitres** horodatés, sources, crédits, hashtags |
+| `social.json` | les textes du kit de publication |
+| `sources/` | copie du projet, pour « Refaire » et « Modifier » |
 
-`output/video_finale.mp4` est toujours une copie de la dernière vidéo.
+## Actu automatique
 
-## 📂 Les 3 façons de donner un projet
+- **Thèmes fournis** : `tech_ia` (11 sites FR et EN), `science`, `jeux_video`. Pour créer le tien, copie un fichier de
+  `topics/` et change le nom, la description, les mots-clés et les flux RSS.
+- **Sujet libre** (`--subject "..."` ou le champ de l'interface) : recherche sur Google Actualités et Bing Actualités.
+  Les mots inutiles sont retirés (« les dernières nouvelles de… ») ; si rien n'est trouvé, l'IA reformule le sujet.
+- **Images** : photos des articles avec leur crédit à l'écran (`--images source`), images IA (`--images ai`) ou fond du
+  thème (`--images none`). Si l'article cité n'a pas de photo, Actucast en cherche une sur un autre site qui couvre la même nouvelle.
+- **Le projet** est rangé dans `news/<date>_<thème>/` (script.json + images) : tu peux le relire, le modifier, le refaire.
 
-**1. Un dossier** (le plus rapide) : des images/vidéos + un `texte.txt` :
+**Qui écrit le script** : les « IA rédactrices » (*Réglages*, ou `config.json` → `writers`), essayées dans l'ordre.
+
+| Fournisseur | Comment | Recherche web |
+|---|---|---|
+| Gemini | CLI `gemini-api` (offre gratuite possible) | ✅ selon quota |
+| Claude | Claude Code (ton abonnement) | ✅ |
+| Codex | CLI `codex` (ton compte ChatGPT) | ✅ |
+| OpenRouter | clé `OPENROUTER_API_KEY` : des centaines de modèles | ✅ payant à l'usage |
+| OpenAI, Mistral, DeepSeek, Groq | clé API dans `.env` | — |
+| Ollama, LM Studio | local, gratuit, sans internet (lent sans carte graphique) | — |
+
+Tout autre service compatible avec l'API OpenAI s'ajoute dans `config.json` → `llm_providers`.
+
+> ⚠️ Les photos des articles appartiennent à leurs auteurs. Pour une chaîne monétisée, préfère les images IA ou les tiennes.
+
+## Publier sur les réseaux
+
+Dans **Mes vidéos**, le bouton **Publier** ouvre le kit de publication. L'IA écrit, à partir du script, un texte pour
+chaque réseau. Tu peux tout modifier, c'est enregistré.
+
+| Réseau | Vidéo conseillée | Ce qui change |
+|---|---|---|
+| YouTube | 16:9 | titre avec le mot-clé au début, description avec chapitres et sources |
+| YouTube Shorts | 9:16 (3 min max) | titre court et intrigant |
+| Instagram Reels | 9:16 | 1re ligne qui donne envie, 5 hashtags max, « sources en bio » (liens non cliquables) |
+| TikTok | 9:16 | légende très courte, ton oral |
+| Facebook | 16:9 | ton conversationnel, sources en premier commentaire |
+| LinkedIn | 1:1 | ton pro, paragraphes d'une phrase, liens en commentaire |
+| X | 16:9 | 280 caractères, hashtags compris |
+
+Instagram, TikTok, Facebook et LinkedIn n'autorisent la publication automatique qu'aux applications validées par leurs
+équipes : pour eux, tu copies le texte, tu télécharges la vidéo et tu postes. **YouTube** se publie directement :
+
+1. console.cloud.google.com : crée un projet et active **YouTube Data API v3** ;
+2. Écran de consentement OAuth : Externe, ajoute ton adresse dans « Utilisateurs test » ;
+3. Identifiants : ID client OAuth, **Application de bureau**, télécharge le JSON ;
+4. Réglages : *Fichier d'identifiants* puis *Se connecter* (ou `.secrets/youtube_client.json` + `./run.sh --youtube-login`).
+
+Les vidéos partent en **non répertorié** par défaut (`config.json` → `publish.privacy`), avec la case « contenu
+synthétique » cochée (voix IA). Le 9:16 part en Short s'il dure 3 minutes ou moins.
+
+## Rendu motion design (HyperFrames)
+
+*Rendu → Motion design* dans l'interface, ou `--renderer hyperframes`. Chaque format devient une page HTML animée
+(GSAP) que [HyperFrames](https://github.com/heygen-com/hyperframes) transforme en MP4 : titres qui montent mot à mot,
+bandeaux, **chiffres clés** animés (champ `highlight`), karaoké, transitions (glissé, zoom, rideau, cercle…),
+barre de progression, et en 9:16 une **accroche** dès la première seconde (champ `hook`).
+
+- Installé par `./setup.sh` dans `.hyperframes/` (Node.js 22.19+). Chrome est téléchargé au premier rendu.
+- Télémétrie de HyperFrames désactivée.
+- Compte environ 1 minute de calcul par minute de vidéo et par format. En cas de problème, repli automatique sur ffmpeg.
+
+## Voix
+
+| Moteur | Où | Prix | Points forts |
+|---|---|---|---|
+| **ElevenLabs v3** | en ligne | payant (offre gratuite limitée, non commerciale) | rires, émotions, très naturel |
+| **MeloTTS** | local | gratuit | naturel |
+| **Piper** | local | gratuit | très rapide, voix FR et EN |
+
+- Ordre d'essai dans `config.json` → `engines`, avec repli automatique (pas de clé, plus de crédits, pas d'internet…).
+- `voice_mode` : `per_video` (une voix), `alternate` (dialogue homme et femme, un slide sur deux), `per_slide`.
+  Un slide peut imposer sa voix : `"voice": "Tom"`.
+- **ElevenLabs** : mets ta clé dans *Réglages*, puis `./run.sh --list-elevenlabs-voices` et copie les `voice_id` dans
+  `voices.json`. Balises d'émotion : `[laughs]` `[sighs]` `[excited]` `[whispers]`… (retirées des sous-titres).
+  L'audio est mis en cache : refaire une vidéo ne recoûte rien.
+
+## Donner un projet
+
+**1. Un dossier** : des images ou vidéos, et un `texte.txt` (un paragraphe par slide) :
 ```
 # Titre de la vidéo            ← optionnel
 ## Titre du slide 1            ← optionnel (bandeau animé)
@@ -83,172 +262,114 @@ Texte du slide 1...
 
 Texte du slide 2...
 ```
-Les images sont prises dans l'ordre des noms (`1.png`, `2.png`, … `10.png`). Paragraphes en trop → slides texte
-(fond du thème) ; images en trop → slides sans texte. Sans `texte.txt` → diaporama en musique.
 
-**2. `script.json` simple** (celui de ta tâche de 8h) :
+**2. Un `script.json` simple** :
 ```json
 [{"text": "Bonjour...", "image": "images/slide1.png"}]
 ```
 
-**3. `script.json` complet** :
+**3. Un `script.json` complet** :
 ```json
 {
   "title": "Résumé Tech & IA",
+  "hook": "L'IA qui travaille 24 h sans pause ?",
   "hashtags": ["#tech", "#IA"],
   "options": {"mode": "voice", "formats": ["16:9", "9:16"], "theme": "tech"},
   "slides": [
-    {"title": "Sujet 1", "text": "[excited] Gros sujet aujourd'hui !", "image": "images/slide1.png"},
+    {"title": "Sujet 1", "text": "[excited] Gros sujet aujourd'hui !", "image": "images/slide1.png", "highlight": "67,3 %"},
     {"text": "Un slide vidéo", "image": "clips/demo.mp4"},
     {"text": "Un slide sans image", "duration": 5},
     {"text": "Image générée par IA", "image_prompt": "robot futuriste, style néon"}
   ]
 }
 ```
-Champs d'un slide : `text`, `title`, `image` (image **ou vidéo** : mp4, mov, webm, gif), `duration` (secondes),
-`image_prompt` (image IA si pas d'image et option `ai_images` activée), `highlight` (chiffre clé animé, ex. `"67,3 %"`),
-`voice` (voix imposée), `image_credit` (affiché à l'écran).
-Champs du projet en plus : `hook` (accroche 9:16), `youtube_title`, `sources` (`[{"title", "url", "source"}]`), `lang`.
+Champs d'un slide : `text`, `title`, `image` (image ou vidéo : mp4, mov, webm, gif), `duration`, `image_prompt`,
+`highlight`, `voice`, `image_credit`. Champs du projet : `title`, `hook`, `youtube_title`, `hashtags`, `sources`, `lang`, `options`.
 
-## 📰 Actu automatique
+## Personnalisation
 
-```
-thème (topics/*.json)  →  flux RSS de vrais sites (articles < 48 h)  →  tri : mots-clés + récence + « repris par plusieurs sites »
-   →  lecture des meilleurs articles (texte + image)  →  [recherche web en plus, si disponible]
-   →  script écrit par une IA, UNIQUEMENT avec les faits des articles, sources citées  →  vidéo
-```
-
-- **Thèmes fournis** : `tech_ia` (11 sites FR/EN), `science`, `jeux_video`. Pour en créer un : copie un fichier de
-  `topics/` et change le nom, la description, les mots-clés et les flux RSS. Sujet libre : `--subject "..."`
-  (Google Actualités + Bing Actualités).
-- **La recherche des articles n'utilise aucune IA** (flux RSS) : elle marche toujours, gratuitement.
-- **Qui écrit le script** : les « IA rédactrices » (*Réglages → IA rédactrices*, ou `config.json` → `writers`),
-  essayées dans l'ordre ; si une ne répond pas (saturée, plus de quota, pas de clé…), la suivante prend le relais :
-
-  | Fournisseur | Comment | Recherche web |
-  |---|---|---|
-  | Gemini | CLI `gemini-api` (offre gratuite possible) | ✅ (selon quota) |
-  | Claude | Claude Code (ton abonnement) | ✅ |
-  | Codex | CLI `codex` (ton compte ChatGPT) | ✅ |
-  | OpenRouter | clé `OPENROUTER_API_KEY` : des centaines de modèles (Claude, GPT, Gemini, Llama, Mistral…) | ✅ (payant à l'usage) |
-  | OpenAI, Mistral, DeepSeek, Groq | clé API dans `.env` | — |
-  | Ollama, LM Studio | local, gratuit, sans internet (lent sans carte graphique) | — |
-
-  N'importe quel autre service « compatible OpenAI » s'ajoute dans `config.json` → `llm_providers`.
-  Sans aucune IA : script simple fait avec les résumés des articles.
-- **Recherche web** en plus des flux : faite par la 1re IA de la liste qui sait chercher. Désactivable : `--no-search`.
-- **Images** : celles des articles, avec le crédit affiché à l'écran et dans la description (`--images source`),
-  ou générées par IA (`--images ai`), ou le fond du thème (`--images none`).
-- Le projet est rangé dans `news/<date>_<thème>/` (script.json + images) : tu peux le relire, le modifier, le refaire.
-- La description contient le titre YouTube, le résumé, les chapitres, **les sources avec liens** et les crédits photo.
-
-> ⚠️ Les images des articles appartiennent à leurs auteurs. Pour une chaîne monétisée, préfère `--images ai` ou tes images.
-
-## ✨ Rendu motion design (HyperFrames)
-
-`--renderer hyperframes` (ou *Rendu → ✨ Motion design* dans l'interface ; c'est le défaut dans `config.json`).
-Chaque format devient une page HTML animée (GSAP) que [HyperFrames](https://github.com/heygen-com/hyperframes)
-transforme en MP4 : titres qui montent mot à mot, bandeaux, **chiffres clés** animés (champ `highlight` d'un slide),
-karaoké animé, transitions (glissé, zoom, rideau, cercle…), barre de progression, et en 9:16 une **accroche** (champ `hook`)
-dès la première seconde. Le son reste celui du pipeline (voix + musique mixées à -14 LUFS).
-
-- Installé par `./setup.sh` dans `.hyperframes/` (Node.js 22.19+). Chrome est téléchargé au premier rendu.
-- Télémétrie HyperFrames désactivée.
-- Plus lent que ffmpeg (~1 min de calcul par minute de vidéo et par format) ; en cas de problème → repli automatique sur ffmpeg.
-- La page générée reste lisible : `output/<vidéo>/.tmp/hf_16x9/index.html` pendant le rendu.
-
-## 📤 Publication YouTube
-
-1. console.cloud.google.com → projet → activer **YouTube Data API v3**
-2. Écran de consentement OAuth : Externe, ajoute ton adresse dans « Utilisateurs test »
-3. Identifiants → ID client OAuth → **Application de bureau** → télécharger le JSON
-4. Réglages → *Fichier d'identifiants* puis *Se connecter* (ou `.secrets/youtube_client.json` + `./run.sh --youtube-login`)
-
-Ensuite : bouton **📤 YouTube** dans l'historique, `--publish` après un rendu, ou `--publish-only <n°>`.
-Le 16:9 part en vidéo normale (miniature + sous-titres), le 9:16 en Short s'il fait 3 min max.
-**Non répertorié par défaut** (`config.json` → `publish.privacy`), et la case « contenu synthétique » est cochée (voix IA).
-Les jetons restent dans `.secrets/` (lisible par toi seul). TikTok et Instagram demandent une app validée par leur équipe :
-pour l'instant, télécharge le 9:16 et poste-le à la main.
-
-## ⏰ Tous les jours automatiquement
-
-`./daily.sh` = `./run.sh --news tech_ia --format 16:9,9:16`. Pour 8h chaque matin : `crontab -e` puis
-`0 8 * * * /chemin/vers/video-auto/daily.sh >> /chemin/vers/video-auto/output/daily.log 2>&1`
-(ajoute `--publish` à la fin de la ligne pour publier aussi).
-
-> **Et GitHub Pages ?** Non : Pages n'héberge que des pages statiques, sans serveur ni ffmpeg/voix. En revanche
-> **GitHub Actions** pourrait faire tourner `daily.sh` chaque jour sur les serveurs de GitHub (gratuit dans une limite
-> mensuelle) et publier sur YouTube, et Pages pourrait afficher une galerie des vidéos. À prévoir dans un dépôt **privé**,
-> avec les clés dans les « secrets » du dépôt.
-
-## 🎙 Voix
-
-| Moteur | Où | Prix | Points forts |
-|---|---|---|---|
-| **ElevenLabs v3** | en ligne | payant (offre gratuite limitée, non commerciale) | rires, émotions, très naturel |
-| **MeloTTS** | local | gratuit | naturel |
-| **Piper** | local | gratuit | très rapide, 4 voix |
-
-Ordre d'essai dans `config.json` → `engines`, avec repli automatique (pas de clé, plus de crédits, pas d'internet…).
-Une voix est tirée au hasard à chaque vidéo (jamais la même deux fois de suite).
-`voice_mode` : `per_video` (une voix), `alternate` (dialogue : deux voix, si possible homme + femme, un slide sur deux),
-`per_slide`. Un slide peut imposer sa voix avec `"voice": "Tom"`. Chaque voix a une langue (`lang` dans `voices.json`) :
-`--lang en` traduit le projet (Gemini/Claude) et prend une voix anglaise (Piper Lessac / Ryan, ou ElevenLabs).
-
-**ElevenLabs** : mets ta clé dans *Réglages* (ou dans `.env`), choisis des voix françaises dans la Voice Library,
-puis `./run.sh --list-elevenlabs-voices` et copie leurs `voice_id` dans `voices.json`.
-Balises d'émotion dans le texte : `[laughs]` `[sighs]` `[excited]` `[whispers]` `[curious]` `[surprised]`…
-(1 ou 2 par slide). Elles sont retirées automatiquement des sous-titres et des voix locales.
-L'audio ElevenLabs est mis en cache : refaire une vidéo ne recoûte rien.
-
-## 🎨 Personnalisation
-
-- **Thèmes** : `themes/*.json` (tech, minimal, neon). Copie-en un pour créer le tien (police, couleurs).
-- **Logo** : `assets/logo.png` (ou via l'interface) → filigrane en haut à droite.
-- **Musiques** : `music/` (libres de droits !) → l'une est tirée au hasard. Vide = musique composée automatiquement.
+- **Thèmes** : `themes/*.json` (tech, minimal, neon). Copie-en un pour créer le tien : police, couleurs.
+- **Logo** : `assets/logo.png` (ou via l'interface), en filigrane en haut à droite.
+- **Musiques** : `music/` (libres de droits !), l'une est tirée au hasard. Dossier vide : une musique est composée pour chaque vidéo.
 - **Réglages par défaut** : `config.json` (mode, formats, karaoké, transitions, volume, vitesse de lecture…).
 
-## 🖼 Images IA (optionnel, payant)
+## Automatiser
 
-Si un slide n'a pas d'image mais un `image_prompt`, et que l'option *Images IA* est activée, l'image est générée
-avec le CLI `gemini-api` (déjà installé sur ta machine). Images en cache. Sinon : slide texte sur fond du thème.
+- **Tous les jours** : `./daily.sh` = `./run.sh --news tech_ia --format 16:9,9:16`. Pour 8 h chaque matin, `crontab -e` puis :
+  `0 8 * * * /chemin/vers/actucast/daily.sh >> /chemin/vers/actucast/output/daily.log 2>&1`
+- **Dossier surveillé** : `./run.sh --watch` génère tout ce que tu déposes dans `inbox/` (dossier, `.json` ou `.txt`),
+  puis range le projet dans `inbox/done/` ou `inbox/failed/`.
 
-## 📥 Automatisation (`inbox/`)
+> **GitHub Pages ?** Non : Pages n'héberge que des pages statiques, sans serveur ni ffmpeg. **GitHub Actions** pourrait en
+> revanche lancer `daily.sh` chaque jour sur les serveurs de GitHub, avec les clés dans les secrets du dépôt.
 
-`./run.sh --watch` surveille `inbox/` : dépose-y un dossier (images + `texte.txt` ou `script.json`) ou un fichier
-`.json`/`.txt`, la vidéo est générée puis le projet est rangé dans `inbox/done/` (ou `inbox/failed/` avec l'erreur).
+## Structure du projet
 
-## 💡 Astuces
+```
+actucast/
+├── web.sh, run.sh, daily.sh, setup.sh   lanceurs
+├── main.py                              ligne de commande
+├── config.json                          réglages par défaut
+├── voices.json                          catalogue des voix
+├── videoauto/                           le moteur
+│   ├── news.py        recherche des articles, script d'actu
+│   ├── llm.py         IA rédactrices (CLI, API, local)
+│   ├── render.py      pipeline vidéo (voix, audio, formats)
+│   ├── hyper.py       rendu motion design (HyperFrames)
+│   ├── social.py      kit de publication par réseau
+│   ├── publish.py     envoi YouTube (OAuth)
+│   ├── voices.py, tts.py, captions.py, music.py, cards.py…
+├── web/               serveur Flask + interface (HTML, CSS, JS sans framework)
+├── topics/            thèmes d'actu (flux RSS, mots-clés)
+├── themes/            thèmes visuels
+├── images/            images de démonstration
+└── output/            tes vidéos (non versionné)
+```
 
-- Écris « 30 pour cent » plutôt que « 30% » pour une bonne prononciation.
-- Mode lecture : textes courts (≤ 140 caractères) affichés en grand au centre, textes longs en sous-titres.
-  Vitesse réglable (`reading_speed` dans `config.json`).
-- `--seed <n>` refait exactement les mêmes choix aléatoires (musique, couleurs, transitions).
-- 720p est ~2× plus rapide que 1080p.
+## Vie privée et données
 
-## 📣 Publier sur les réseaux
+- Tout tourne en local ; l'interface n'écoute que sur `127.0.0.1`.
+- Les clés API sont dans `.env`, les jetons YouTube dans `.secrets/` (lisibles par toi seul). Ni l'un ni l'autre n'est versionné.
+- Ce qui sort de ta machine : les requêtes vers les flux RSS et les sites d'articles, le texte envoyé à l'IA rédactrice que
+  tu as choisie, le texte envoyé à ElevenLabs si tu l'utilises, et les vidéos que tu publies sur YouTube.
+- Avec Ollama ou LM Studio et les voix Piper ou MeloTTS, rien ne part vers une IA en ligne.
 
-Dans **Mes vidéos**, le bouton **Publier** ouvre le kit de publication : un texte adapté à chaque réseau,
-écrit par l'IA à partir du script (ou par un modèle simple sans IA), modifiable et enregistré.
+## Feuille de route
 
-| Réseau | Vidéo conseillée | Ce qui change |
+- [ ] Publication directe sur LinkedIn et Facebook (API officielles)
+- [ ] Vidéo quotidienne lancée par GitHub Actions
+- [ ] Galerie des vidéos sur GitHub Pages
+- [ ] Plus de thèmes d'actu (sport, économie, Afrique…) et de thèmes visuels
+- [ ] Support de macOS et Windows (WSL)
+
+Une idée ? Ouvre une [issue](https://github.com/Brayan-Clark/actucast/issues).
+
+## Contribuer
+
+Les contributions sont les bienvenues : nouveaux thèmes d'actu (`topics/*.json`), thèmes visuels, voix, corrections.
+
+1. Fork, puis une branche : `git checkout -b mon-idee`
+2. Vérifie le code : `.venv/bin/python -m pyflakes videoauto web main.py`
+3. Teste une vidéo : `./run.sh --preview`
+4. Ouvre une pull request en expliquant ce que ça change
+
+## Licence et crédits
+
+Actucast est sous **licence [MIT](LICENSE)** : tu peux l'utiliser, le modifier et le partager, y compris pour un usage
+commercial, en gardant la mention de copyright.
+
+Il s'appuie sur ces projets libres, qui gardent leurs propres licences :
+
+| Projet | Rôle | Licence |
 |---|---|---|
-| YouTube | 16:9 | titre optimisé, description avec chapitres et sources |
-| YouTube Shorts | 9:16 (≤ 3 min) | titre court et intrigant |
-| Instagram Reels | 9:16 | 1re ligne accrocheuse, 5 hashtags max, « sources en bio » |
-| TikTok | 9:16 | légende très courte, ton oral |
-| Facebook | 16:9 | ton conversationnel, sources en 1er commentaire |
-| LinkedIn | 1:1 | ton pro, paragraphes courts, liens en commentaire |
-| X | 16:9 | 280 caractères, hashtags compris |
+| [FFmpeg](https://ffmpeg.org) | montage et encodage vidéo | LGPL / GPL (outil système) |
+| [HyperFrames](https://github.com/heygen-com/hyperframes) | rendu motion design | Apache 2.0 |
+| [GSAP](https://gsap.com) | animations du motion design | licence GSAP standard (gratuite) |
+| [Piper](https://github.com/rhasspy/piper) | voix locales | MIT (chaque voix a sa licence) |
+| [MeloTTS](https://github.com/myshell-ai/MeloTTS) | voix locales | MIT |
+| [Flask](https://flask.palletsprojects.com) | serveur de l'interface | BSD-3 |
+| [Pillow](https://python-pillow.org), [NumPy](https://numpy.org) | images et audio | HPND, BSD-3 |
+| [Archivo](https://github.com/Omnibus-Type/Archivo) | police de l'interface | SIL OFL 1.1 |
 
-Compteurs de caractères, boutons « Copier » et téléchargement de la bonne vidéo pour chaque réseau.
-Un format manque ? **+ 9:16** sur la carte de la vidéo le fabrique seul, avec la même voix et la même musique,
-sans refaire les autres formats.
-
-## 📄 Licence
-
-[MIT](LICENSE) — libre d'utiliser, modifier et partager, en gardant la mention de copyright.
-Le rendu motion design utilise [HyperFrames](https://github.com/heygen-com/hyperframes) (Apache 2.0) et
-[GSAP](https://gsap.com) (licence GSAP, gratuite), installés à part par `./setup.sh`.
-Les voix Piper / MeloTTS et les images des articles gardent leurs propres licences.
-
+Les photos des articles appartiennent à leurs auteurs ; les vidéos que tu publies sont sous ta responsabilité.
+Les voix et images générées par IA doivent être signalées comme telles sur les plateformes qui le demandent.
