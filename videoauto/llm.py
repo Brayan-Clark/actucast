@@ -59,6 +59,27 @@ class LLMError(RuntimeError):
     pass
 
 
+# certains services (Groq, derrière Cloudflare) refusent l'identifiant par défaut « Python-urllib »
+USER_AGENT = "Actucast/1.0 (+https://github.com/Brayan-Clark/actucast)"
+
+
+def api_error(e):
+    """Message lisible à partir d'une erreur HTTP d'une API (le champ « error » du JSON, sinon le texte)."""
+    raw = e.read().decode(errors="replace") if hasattr(e, "read") else ""
+    msg = raw.strip()
+    try:
+        data = json.loads(raw)
+        err = data.get("error", data)
+        msg = err.get("message") or json.dumps(err, ensure_ascii=False) if isinstance(err, dict) else str(err)
+    except (ValueError, AttributeError):
+        pass
+    if "error code: 1010" in raw:
+        msg = "accès refusé par le pare-feu du service (identifiant du client)"
+    hint = {401: "clé refusée", 402: "crédit épuisé", 403: "accès refusé", 404: "adresse ou modèle introuvable",
+            429: "quota ou limite de débit atteint"}.get(getattr(e, "code", 0), "")
+    return f"{getattr(e, 'code', '')} {hint} : {msg[:300]}".strip(" :")
+
+
 # ---------------------------------------------------------------- configuration
 
 def _cfg():
@@ -166,11 +187,17 @@ def list_models(name):
     if not p or p["kind"] == "cli":
         return []
     _load_env()
-    headers = {"Authorization": f"Bearer {os.environ.get(p['key_env'], '')}"} if p.get("key_env") else {}
+    headers = {"User-Agent": USER_AGENT}
+    if p.get("key_env"):
+        if not os.environ.get(p["key_env"]):
+            raise LLMError(f"{p.get('label', name)} : enregistre d'abord la clé ({p['key_env']})")
+        headers["Authorization"] = f"Bearer {os.environ[p['key_env']]}"
     try:
         req = urllib.request.Request(p["base_url"].rstrip("/") + "/models", headers=headers)
         with urllib.request.urlopen(req, timeout=15) as r:
             return sorted(m["id"] for m in json.loads(r.read()).get("data", []))
+    except urllib.error.HTTPError as e:
+        raise LLMError(f"{p.get('label', name)} : {api_error(e)}") from e
     except (OSError, ValueError, KeyError) as e:
         raise LLMError(f"{name} : liste des modèles illisible ({e})") from e
 
@@ -342,7 +369,7 @@ def _openai_compat(name, p, prompt, schema, search, timeout, log):
         model = models[0]
     if not model:
         raise LLMError(f"{name} : choisis un modèle (Réglages > IA rédactrices)")
-    headers = {"Content-Type": "application/json"}
+    headers = {"Content-Type": "application/json", "User-Agent": USER_AGENT}
     if p.get("key_env"):
         key = os.environ.get(p["key_env"])
         if not key:
@@ -371,7 +398,7 @@ def _openai_compat(name, p, prompt, schema, search, timeout, log):
         try:
             resp = post(b)
         except urllib.error.HTTPError as e:
-            last = f"{e.code} {e.read().decode(errors='replace')[:200]}"
+            last = api_error(e)
             if e.code in (401, 402, 403, 429):
                 break  # clé refusée, crédit ou quota épuisé : inutile d'insister
             continue
