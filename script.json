@@ -1,22 +1,30 @@
 [
   {
-    "text": "Bonjour, voici votre résumé tech et IA du jour, en version plus détaillée. Aujourd'hui, trois sujets : GPT six point trois Astra qui écoute et regarde, Nano Banana trois qui édite par calques, et des agents IA qui commencent enfin à se parler entre eux.",
+    "text": "Bonjour, voici votre résumé tech et IA du moment. Aujourd'hui, cinq sujets : GPT six point trois Astra, Claude Duet, Nano Banana trois, des agents qui se parlent entre eux, et Muse Spark Open qui tourne en local.",
     "image": "images/slide1.png"
   },
   {
-    "text": "Premier sujet : GPT six point trois Astra, sorti le onze décembre. C'est le nouveau modèle phare d'OpenAI. La grande nouveauté, c'est qu'il comprend l'audio et la vidéo directement, sans passer par une transcription. Il entend le ton de voix, les bruits de fond, et il voit le mouvement dans la vidéo. Deuxième nouveauté : le mode Persistent. Il peut travailler sur une même tâche pendant plus de vingt-quatre heures, en testant, en corrigeant, en recommençant tout seul. Et le prix ne change pas, avec vingt-cinq pour cent de vitesse en plus.",
+    "text": "Premier sujet : GPT six point trois Astra, sorti le onze décembre. C'est le nouveau modèle phare d'OpenAI. Il comprend l'audio et la vidéo directement, sans passer par une transcription. Il entend le ton de voix, et il voit le mouvement dans la vidéo. Deuxième nouveauté : le mode Persistent. Il peut travailler sur une même tâche pendant plus de vingt-quatre heures, en testant, en corrigeant, en recommençant tout seul. Et le prix ne change pas, avec vingt-cinq pour cent de vitesse en plus.",
     "image": "images/slide2.png"
   },
   {
-    "text": "Pourquoi ça compte ? Sur le test Terminal-Bench quatre point un, il fait soixante-sept virgule trois pour cent, pour quatre dollars quarante par tâche, contre soixante-cinq virgule huit pour cent pour Claude Fable cinq point deux, à presque cinquante dollars par tâche. Donc c'est plus fort, et beaucoup moins cher par tâche finie. Exemple concret : tu lui donnes une vidéo de réunion plus ton code, il peut passer la nuit à corriger ton projet. Par contre, OpenAI prévient : il a parfois tendance à continuer sans demander la permission. Il faut donc mettre des garde-fous.",
+    "text": "Pourquoi ça compte ? Sur le test Terminal-Bench quatre point un, il fait soixante-sept virgule trois pour cent, pour quatre dollars quarante par tâche, contre soixante-cinq virgule huit pour cent pour Claude Fable cinq point deux, à presque cinquante dollars par tâche. Donc c'est plus fort, et beaucoup moins cher par tâche finie. Par contre, OpenAI prévient : il a parfois tendance à continuer sans demander la permission. Il faut donc mettre des garde-fous.",
     "image": "images/slide2.png"
   },
   {
-    "text": "Deuxième sujet : Nano Banana trois, de Google, sorti le huit décembre. Ce n'est pas juste un générateur d'image, c'est un outil d'édition précise. Tu peux isoler un objet avec un tap, séparer une image en calques fond, objet et texte, changer une couleur avec un code HEX exact, mettre un fond transparent, et monter jusqu'à huit K. Pour un créateur, ça change tout : tu changes juste le fond de ta miniature, sans toucher à ton visage ou à ton produit.",
+    "text": "Deuxième sujet : Claude Duet, d'Anthropic. C'est un agent proactif. Il ne t'attend pas, il surveille tes emails et ton calendrier, et il lance des tâches tout seul. Depuis le dix décembre, il n'y a plus de waitlist, il est dispo dans cent cinquante-trois pays pour les plans Pro, Max, Ultra et Team, sans coût extra. Exemple : il voit un email client et un créneau libre, il prépare le brouillon et l'ordre du jour avant que tu ouvres ton ordi.",
     "image": "images/slide3.png"
   },
   {
-    "text": "Troisième sujet : Interoperable Context, lancé le sept décembre par Nvidia, Microsoft, OpenAI et Notion. L'idée est simple : tes instructions, tes skills et tes documents doivent pouvoir voyager d'un agent à l'autre, sans tout réexpliquer. Ils s'appuient sur des standards comme MCP, AGENTS point md, et Agent Skills. Pour l'instant, c'est une promesse, pas un produit. Il n'y a pas de spec ni de date, et Google et Anthropic n'ont pas signé. Mais si ça marche, tu pourras changer d'agent sans repartir de zéro. C'est tout pour aujourd'hui, à demain.",
+    "text": "Troisième sujet : Nano Banana trois, de Google, sorti le huit décembre. Ce n'est pas juste un générateur d'image, c'est un outil d'édition précise. Tu peux isoler un objet avec un tap, séparer une image en trois à six calques fond, objet et texte, changer une couleur avec un code HEX exact, mettre un fond transparent, et monter jusqu'à huit K. Pour un créateur, ça change tout : tu changes juste le fond de ta miniature, sans toucher à ton visage ou à ton produit.",
     "image": "images/slide4.png"
+  },
+  {
+    "text": "Quatrième sujet : Interoperable Context, lancé le sept décembre par Nvidia, Microsoft, OpenAI et Notion. L'idée est simple : tes instructions, tes skills et tes documents doivent pouvoir voyager d'un agent à l'autre, sans tout réexpliquer. Ils s'appuient sur des standards comme MCP, AGENTS point md, et Agent Skills. Pour l'instant, c'est une promesse, pas un produit. Il n'y a pas de spec ni de date, et Google et Anthropic n'ont pas signé. Mais si ça marche, tu pourras changer d'agent sans repartir de zéro.",
+    "image": "images/slide5.png"
+  },
+  {
+    "text": "Dernier sujet : Muse Spark Open, de Meta, en partenariat avec Apple. C'est un modèle open-weight de huit cent seize milliards de paramètres, avec une fenêtre d'un million de tokens. La grosse nouveauté, c'est qu'il peut tourner en local, en reliant deux à quatre Mac Studio M5 Ultra. Pour un dev qui bosse sur du code privé, c'est énorme : pas de cloud, pas d'envoi de code à l'extérieur. C'est tout pour aujourd'hui, à la prochaine.",
+    "image": "images/slide6.png"
   }
 ]

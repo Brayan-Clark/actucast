@@ -47,16 +47,19 @@
   "hook": true,
   "highlights": true,
   "writers": [
-    "gemini",
-    "claude",
     "codex",
+    "claude",
     "openrouter",
+    "gemini",
     "ollama",
     "lmstudio"
   ],
   "llm_models": {
     "gemini": "gemini-4-hydrogen",
-    "claude": "sonnet"
+    "claude": "sonnet",
+    "openrouter": "openrouter/auto-beta",
+    "mistral": "mistral-large-latest",
+    "deepseek": "deepseek-chat"
   },
   "news": {
     "hours": 48,
