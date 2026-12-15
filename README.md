@@ -109,6 +109,8 @@ Première vidéo en 1 minute : onglet **Créer**, bouton **Ouvrir script.json** 
 `./setup.sh` crée tout **dans le dossier du projet** : `.venv/` (Python), `.venv-melo/` (MeloTTS), `voices/` (voix Piper),
 `.hyperframes/` (motion design). Rien n'est installé ailleurs, à part ffmpeg.
 
+Le dossier des voix se change dans *Réglages → Voix* (ou `local.json` : `{"voices_dir": "~/.local/share/voix-piper"}`) : un dossier commun à plusieurs programmes évite de garder une copie de chaque voix par projet.
+
 ## Comment ça marche
 
 ```mermaid

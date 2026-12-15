@@ -18,9 +18,13 @@ echo "📦 Environnement principal (.venv)"
 .venv/bin/pip install -q -r requirements.txt uv
 mkdir -p voices images output music
 
-echo "🗣  Voix Piper"
+# Dossier des voix : voices/ du projet, ou celui choisi dans Réglages → Voix
+# (local.json), par exemple un dossier partagé avec d'autres programmes.
+VOICES_DIR="$(.venv/bin/python -c 'from videoauto.paths import voices_dir; print(voices_dir())')"
+mkdir -p "$VOICES_DIR"
+echo "🗣  Voix Piper ($VOICES_DIR)"
 for VOICE in fr_FR-siwis-medium fr_FR-tom-medium fr_FR-upmc-medium fr_FR-mls-medium en_US-lessac-medium en_US-ryan-medium; do
-  [ -f "voices/$VOICE.onnx" ] || (cd voices && ../.venv/bin/python -m piper.download_voices "$VOICE")
+  [ -f "$VOICES_DIR/$VOICE.onnx" ] || (cd "$VOICES_DIR" && "$ROOT/.venv/bin/python" -m piper.download_voices "$VOICE")
 done
 
 install_hyperframes() {

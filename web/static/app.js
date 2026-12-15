@@ -935,6 +935,39 @@ $("#el-save").addEventListener("click", async () => {
   refreshStatus();
 });
 
+// ------------------------------------------------------------------ dossier des voix
+const fmtSize = (b) => (b >= 1e9 ? `${(b / 1e9).toFixed(1)} Go` : b >= 1e6 ? `${Math.round(b / 1e6)} Mo` : `${Math.round(b / 1e3)} Ko`);
+function showVoicesDir(d) {
+  $("#vdir-path").textContent = `${d.path}${d.custom ? " (dossier choisi)" : ""} — ${d.exists ? fmtSize(d.bytes) : "vide"}`;
+  $("#vdir-reset").hidden = !d.custom;
+}
+async function loadVoicesDir() {
+  try { showVoicesDir(await api("/api/voices-dir")); } catch (e) { $("#vdir-path").textContent = e.message; }
+}
+async function setVoicesDir(path, move) {
+  if (!path && !move && !confirm("Revenir au dossier voices/ du projet ? Les voix du dossier choisi restent où elles sont.")) return;
+  $("#vdir-status").textContent = move ? "Déplacement…" : "";
+  try {
+    const r = await postJSON("/api/voices-dir", { path, move });
+    showVoicesDir(r);
+    const bits = [];
+    if (r.moved) bits.push(`${r.moved} fichier(s) déplacé(s)`);
+    if (r.deduplicated) bits.push(`${r.deduplicated} doublon(s) supprimé(s), ${fmtSize(r.saved_bytes)} libérés`);
+    if (r.conflicts?.length) bits.push(`laissés en place (contenu différent) : ${r.conflicts.join(", ")}`);
+    $("#vdir-status").textContent = bits.join(" · ") || "✓ Dossier enregistré";
+    $("#vdir-input").value = "";
+    await loadSettings();
+    buildSettings();
+  } catch (e) { $("#vdir-status").textContent = e.message; toast(e.message, true); }
+}
+$("#vdir-move").addEventListener("click", () => setVoicesDir($("#vdir-input").value.trim(), true));
+$("#vdir-use").addEventListener("click", () => setVoicesDir($("#vdir-input").value.trim(), false));
+$("#vdir-reset").addEventListener("click", () => setVoicesDir("", false));
+$("#vdir-open").addEventListener("click", async () => {
+  try { await postJSON("/api/voices-dir/open", {}); } catch (e) { toast(e.message, true); }
+});
+loadVoicesDir();
+
 // ------------------------------------------------------------------ IA rédactrices
 let LLM = [];
 const KIND = { cli: "compte connecté", api: "clé API", local: "local" };

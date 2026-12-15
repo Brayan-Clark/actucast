@@ -13,8 +13,8 @@ import webbrowser
 
 from flask import Flask, abort, jsonify, request, send_file, send_from_directory
 
-from videoauto import (ai_images, history, hyper, llm, news, project as proj, publish, render, social, theme,
-                       tts, voices)
+from videoauto import (ai_images, history, hyper, llm, news, paths, project as proj, publish, render, social, storage,
+                       theme, tts, voices)
 from videoauto.audio import write_wav
 from videoauto.media import TRANSITIONS
 from videoauto.paths import ASSETS_DIR, CACHE_DIR, MEDIA_EXT, MUSIC_DIR, OUTPUT_DIR, ROOT
@@ -567,6 +567,56 @@ def elevenlabs_key():
         os.environ.pop("ELEVENLABS_API_KEY", None)
     return jsonify({"ok": True})
 
+
+
+# ---------------------------------------------------------------- dossier des voix
+
+def voices_dir_info():
+    d = paths.voices_dir()
+    size, files = storage.folder_size(d) if os.path.isdir(d) else (0, 0)
+    return {"path": d, "default": paths.VOICES_DIR, "custom": d != paths.VOICES_DIR,
+            "exists": os.path.isdir(d), "bytes": size, "files": files}
+
+
+@app.get("/api/voices-dir")
+def voices_dir_get():
+    return jsonify(voices_dir_info())
+
+
+@app.post("/api/voices-dir")
+def voices_dir_set():
+    """{path, move} : move=True déplace les voix actuelles (sans doublon), sinon utilise le dossier tel quel.
+    path vide = revenir au dossier voices/ du projet."""
+    body = request.get_json(force=True) or {}
+    current = paths.voices_dir()
+    target = os.path.abspath(os.path.expanduser((body.get("path") or "").strip())) if body.get("path") else paths.VOICES_DIR
+    err = storage.check_target(current, target)
+    if err:
+        return jsonify({"error": err}), 400
+    report = {"moved": 0, "deduplicated": 0, "saved_bytes": 0, "conflicts": []}
+    try:
+        os.makedirs(target, exist_ok=True)
+        if body.get("move"):
+            report = storage.merge_into(current, target)
+        paths.set_voices_dir(target)
+    except OSError as e:
+        return jsonify({"error": f"Impossible d'utiliser ce dossier : {e.strerror or e}"}), 400
+    return jsonify({**voices_dir_info(), **report})
+
+
+@app.post("/api/voices-dir/open")
+def voices_dir_open():
+    d = paths.voices_dir()
+    os.makedirs(d, exist_ok=True)
+    opener = "xdg-open" if os.name != "nt" and shutil.which("xdg-open") else ("open" if shutil.which("open") else None)
+    if os.name == "nt":
+        os.startfile(d)  # noqa: S606 - dossier local choisi par l'utilisateur
+    elif opener:
+        import subprocess
+        subprocess.Popen([opener, d], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    else:
+        return jsonify({"error": "Aucun gestionnaire de fichiers trouvé", "path": d}), 400
+    return jsonify({"ok": True, "path": d})
 
 def serve(port=7860, open_browser=True):
     url = f"http://127.0.0.1:{port}"

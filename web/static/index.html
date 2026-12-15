@@ -245,6 +245,22 @@
               <div class="hint" id="el-status"></div>
             </div>
           </div>
+          <div class="set-row">
+            <div class="set-label"><b>Dossier des voix Piper</b><p>Où sont rangés les modèles de voix (.onnx). Choisis un dossier commun à tes autres programmes (Orbit, Ondaria…) pour ne garder qu'un exemplaire de chaque voix.</p></div>
+            <div class="set-control">
+              <div class="hint mono" id="vdir-path">…</div>
+              <div class="row">
+                <input type="text" id="vdir-input" placeholder="~/.local/share/voix-piper" aria-label="Nouveau dossier des voix">
+              </div>
+              <div class="row">
+                <button class="btn" id="vdir-move" title="Déplace les voix actuelles dans ce dossier ; une voix déjà présente n'est pas recopiée">Déplacer les voix ici</button>
+                <button class="btn" id="vdir-use" title="Utilise les voix déjà présentes dans ce dossier, sans rien déplacer">Utiliser tel quel</button>
+                <button class="btn" id="vdir-open">Ouvrir</button>
+                <button class="btn" id="vdir-reset" hidden>Par défaut</button>
+              </div>
+              <div class="hint" id="vdir-status"></div>
+            </div>
+          </div>
           <div class="set-row stacked">
             <div class="set-label"><b>Voix disponibles</b><p>▶ pour écouter. Les extraits ElevenLabs consomment quelques crédits. Active ou désactive les voix dans voices.json.</p></div>
             <div class="set-control" id="voices-list"></div>

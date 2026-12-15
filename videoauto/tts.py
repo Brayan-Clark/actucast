@@ -18,7 +18,7 @@ from collections import namedtuple
 
 import numpy as np
 
-from .paths import CACHE_DIR, ROOT, VOICES_DIR
+from .paths import CACHE_DIR, ROOT, voices_dir
 
 SR = 44100
 SENTENCE_GAP = 0.25
@@ -139,13 +139,13 @@ class PiperEngine:
         self.models = {}
 
     def voice_ok(self, voice):
-        return os.path.exists(os.path.join(VOICES_DIR, voice.get("model", "") + ".onnx"))
+        return os.path.exists(os.path.join(voices_dir(), voice.get("model", "") + ".onnx"))
 
     def available(self):
         return True, ""
 
     def _model(self, voice):
-        path = os.path.join(VOICES_DIR, voice["model"] + ".onnx")
+        path = os.path.join(voices_dir(), voice["model"] + ".onnx")
         if path not in self.models:
             warnings.filterwarnings("ignore", category=DeprecationWarning)
             from piper import PiperVoice
