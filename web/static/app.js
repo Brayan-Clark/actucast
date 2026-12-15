@@ -31,9 +31,13 @@ function toast(msg, error = false) {
 }
 
 function modal(html) {
-  $("#modal-body").innerHTML = html;
+  // conteneur neuf à chaque fenêtre : les actions d'une fenêtre précédente ne restent pas attachées
+  const old = $("#modal-body"), body = old.cloneNode(false);
+  old.replaceWith(body);
+  body.innerHTML = html;
+  $(".modal-box").classList.remove("wide");
   $("#modal").classList.remove("hidden");
-  return $("#modal-body");
+  return body;
 }
 function closeModal() {
   $("#modal").classList.add("hidden");
@@ -387,7 +391,10 @@ function syncSettings() {
   $("#voice-field").classList.toggle("hidden", !voice);
   $$("[data-only=voice]").forEach((el) => el.classList.toggle("hidden", !voice));
   const el = META.voices.find((g) => g.engine === "elevenlabs");
-  $("#voice-hint").textContent = voice && el && !el.available ? "ElevenLabs inactif (pas de clé) → MeloTTS / Piper." : "";
+  $("#voice-hint").textContent = [
+    voice && el && !el.available ? "ElevenLabs inactif (pas de clé) : MeloTTS puis Piper." : "",
+    voice && o.voice_mode === "alternate" ? (o.voice ? `Dialogue : ${o.voice} + une voix de l'autre genre.` : "Dialogue : deux voix tirées au sort, homme et femme si possible.") : "",
+  ].filter(Boolean).join(" ");
   updateEstimate();
 }
 
@@ -416,7 +423,11 @@ $("#themes").addEventListener("click", (e) => {
   syncSettings(); saveDraft();
 });
 ["transitions", "text_style", "resolution", "music_volume", "voice", "voice_mode", "translate"].forEach((k) =>
-  $("#" + k).addEventListener("input", (e) => { state.options[k] = k === "resolution" ? +e.target.value : k === "music_volume" ? +e.target.value : e.target.value; saveDraft(); }));
+  $("#" + k).addEventListener("input", (e) => {
+    state.options[k] = k === "resolution" ? +e.target.value : k === "music_volume" ? +e.target.value : e.target.value;
+    saveDraft();
+    if (k === "voice" || k === "voice_mode") syncSettings();
+  }));
 BOOL_OPTS.forEach((k) => $("#" + k).addEventListener("change", (e) => { state.options[k] = e.target.checked; syncSettings(); saveDraft(); }));
 
 // écouter une voix
@@ -868,18 +879,27 @@ function redoEntry(entry) {
   const voiceSel = $("#voice").innerHTML;
   const body = modal(`<h3>🔁 Refaire « ${esc(entry.title)} »</h3>
     <p class="muted small">Même musique, mêmes couleurs, mêmes transitions. Change ce que tu veux :</p>
-    <div class="field"><label>Voix</label><select id="redo-voice">${voiceSel}</select></div>
+    <div class="grid2">
+      <div class="field"><label for="redo-voice">Voix</label><select id="redo-voice">${voiceSel}</select></div>
+      <div class="field"><label for="redo-vmode">Nombre de voix</label><select id="redo-vmode">
+        <option value="per_video">Une seule voix</option>
+        <option value="alternate">Dialogue : 2 voix qui alternent</option>
+        <option value="per_slide">Une voix différente par slide</option></select></div>
+    </div>
     <div class="field"><label>Formats</label><div class="chips" id="redo-formats">
       ${["16:9", "9:16", "1:1"].map((f) => `<button data-value="${f}" class="${entry.videos[f] ? "active" : ""}">${f}</button>`).join("")}</div></div>
     <div class="field"><label>Thème</label><select id="redo-theme">${META.themes.map((t) => `<option value="${t.key}" ${t.key === entry.theme ? "selected" : ""}>${esc(t.name)}</option>`).join("")}</select></div>
     <div class="row" style="justify-content:flex-end"><button class="btn primary" id="redo-go">Lancer</button></div>`);
   $("#redo-voice", body).value = "";
+  $("#redo-vmode", body).value = entry.options?.voice_mode || "per_video";
+  if (entry.mode === "read" || !entry.engine) $("#redo-vmode", body).closest(".grid2").classList.add("hidden");
   $("#redo-formats", body).onclick = (e) => e.target.dataset.value && e.target.classList.toggle("active");
   $("#redo-go", body).onclick = async () => {
     const formats = $$("#redo-formats .active", body).map((b) => b.dataset.value);
     if (!formats.length) return toast("Choisis au moins un format", true);
     const opts = { formats, theme: $("#redo-theme", body).value };
     if ($("#redo-voice", body).value) opts.voice = $("#redo-voice", body).value;
+    opts.voice_mode = $("#redo-vmode", body).value;
     try { const { job } = await postJSON(`/api/redo/${entry.id}`, opts); closeModal(); startJob(job); }
     catch (e) { toast(e.message, true); }
   };
@@ -970,57 +990,140 @@ loadVoicesDir();
 
 // ------------------------------------------------------------------ IA rédactrices
 let LLM = [];
+const LLM_OPEN = new Set();
 const KIND = { cli: "compte connecté", api: "clé API", local: "local" };
+function llmBody(w) {
+  const custom = w.custom ? `
+      <div class="field"><label>Nom</label><input class="l-label" value="${esc(w.label)}"></div>
+      <div class="field"><label>Adresse de l'API (base URL)</label><input class="l-url" value="${esc(w.base_url)}" placeholder="https://.../v1"></div>` : "";
+  const key = w.key_env || w.custom ? `
+      <div class="field"><label>Clé API ${w.custom ? "(optionnelle)" : ""}</label>
+        <div class="row wrap">
+          <input class="l-key" type="password" autocomplete="off" placeholder="${w.has_key ? "clé enregistrée, laisser vide pour la garder" : esc(w.key_env || "aucune clé")}">
+          ${w.has_key ? `<button class="btn tiny ghost danger l-delkey">Effacer la clé</button>` : ""}
+          ${w.signup ? `<a class="small" href="${esc(w.signup)}" target="_blank" rel="noopener">Obtenir une clé</a>` : ""}
+        </div></div>` : "";
+  return `${custom}
+      <div class="field"><label>Modèle</label>
+        <div class="row">
+          <input class="l-model" list="dl-${w.name}" placeholder="${w.kind === "local" ? "auto : le 1er chargé" : w.kind === "cli" ? "par défaut" : "nom du modèle"}" value="${esc(w.model)}">
+          <datalist id="dl-${w.name}"></datalist>
+          ${w.kind !== "cli" ? `<button class="btn tiny ghost l-list" title="Demande la liste des modèles au fournisseur">Lister</button>` : ""}
+        </div></div>
+      ${key}
+      ${w.kind === "cli" ? `<p class="hint">Utilise le compte déjà connecté dans le terminal (${esc(w.name)}).</p>` : ""}
+      ${w.custom ? `<div class="row end"><button class="btn tiny ghost danger l-remove">Supprimer ce fournisseur</button><button class="btn tiny l-csave">Enregistrer</button></div>` : ""}`;
+}
 function renderLLM() {
-  $("#llm-list").innerHTML = LLM.map((w, i) => `<div class="llm-row ${w.enabled ? "" : "off"}" data-i="${i}">
-    <label class="toggle"><input type="checkbox" class="l-on" ${w.enabled ? "checked" : ""}><span></span></label>
-    <div class="l-name"><b>${esc(w.label)}</b>
-      <span class="muted small">${KIND[w.kind]}${w.search ? " · 🌐 recherche web" : ""}</span>
-      <span class="pill ${w.available ? "on" : "off"}">${w.available ? "prêt" : esc(w.reason)}</span></div>
-    <div class="l-fields">
-      <input class="l-model" list="dl-${w.name}" placeholder="${w.kind === "local" ? "modèle (auto : le 1er chargé)" : w.kind === "cli" ? "modèle (défaut)" : "modèle"}" value="${esc(w.model)}">
-      <datalist id="dl-${w.name}"></datalist>
-      ${w.kind !== "cli" ? `<button class="btn tiny ghost l-list" title="Voir les modèles disponibles">Lister</button>` : ""}
-      ${w.key_env ? `<input class="l-key" type="password" placeholder="${w.has_key ? "clé enregistrée ✓ (laisser vide)" : w.key_env}">
-        ${w.signup ? `<a class="small" href="${esc(w.signup)}" target="_blank" rel="noopener">obtenir une clé</a>` : ""}` : ""}
+  LLM = [...LLM.filter((w) => w.enabled), ...LLM.filter((w) => !w.enabled)];  // les IA actives d'abord
+  const row = (w, i) => {
+    const open = LLM_OPEN.has(w.name);
+    return `<div class="llm-row ${w.enabled ? "" : "off"} ${open ? "open" : ""}" data-i="${i}">
+    <div class="l-head">
+      <label class="toggle" title="Utiliser cette IA"><input type="checkbox" class="l-on" ${w.enabled ? "checked" : ""}><span></span></label>
+      <button class="l-open" aria-expanded="${open}">
+        <span class="l-title"><b>${esc(w.label)}</b>
+          <span class="muted small">${w.custom ? "compatible OpenAI" : KIND[w.kind]}${w.search ? ", recherche web" : ""}${w.model ? `, ${esc(w.model)}` : ""}</span></span>
+        <span class="pill ${w.available ? "on" : "off"}">${w.available ? "prêt" : esc(w.reason)}</span>
+        <span class="chev" aria-hidden="true"></span>
+      </button>
+      <div class="l-move"><button class="btn tiny ghost" data-mv="-1" title="Monter" aria-label="Monter">↑</button><button class="btn tiny ghost" data-mv="1" title="Descendre" aria-label="Descendre">↓</button></div>
     </div>
-    <div class="l-move"><button class="btn tiny ghost" data-mv="-1">↑</button><button class="btn tiny ghost" data-mv="1">↓</button></div>
-  </div>`).join("");
+    ${open ? `<div class="l-body">${llmBody(w)}</div>` : ""}
+  </div>`;
+  };
+  const rows = LLM.map(row), active = LLM.filter((w) => w.enabled).length;
+  const moreOpen = LLM_OPEN.has("__more");
+  $("#llm-list").innerHTML = (active ? rows.slice(0, active).join("") : `<p class="hint">Aucune IA active : un script simple sera fait avec les résumés.</p>`)
+    + (LLM.length > active ? `<details class="llm-more" ${moreOpen ? "open" : ""}><summary>Autres fournisseurs (${LLM.length - active}), désactivés</summary>
+      ${rows.slice(active).join("")}</details>` : "") + `<div class="llm-add">${LLM_OPEN.has("__new") ? `<div class="l-body l-new">
+      <h4>Fournisseur compatible OpenAI</h4>
+      <p class="hint">Tout service qui suit l'API OpenAI (/chat/completions) : Together, Fireworks, Perplexity, un serveur vLLM ou llama.cpp chez toi…</p>
+      <div class="grid2">
+        <div class="field"><label>Nom</label><input class="n-label" placeholder="Ex. : Together AI"></div>
+        <div class="field"><label>Adresse de l'API (base URL)</label><input class="n-url" placeholder="https://api.together.xyz/v1"></div>
+        <div class="field"><label>Modèle</label><input class="n-model" placeholder="Ex. : meta-llama/Llama-4-70B"></div>
+        <div class="field"><label>Clé API (optionnelle)</label><input class="n-key" type="password" autocomplete="off"></div>
+      </div>
+      <div class="row end"><button class="btn ghost n-cancel">Annuler</button><button class="btn primary n-save">Ajouter</button></div>
+    </div>` : `<button class="btn ghost n-open">Ajouter un fournisseur compatible OpenAI</button>`}</div>`;
 }
 function loadLLM() { LLM = META.writers.map((w) => ({ ...w })); renderLLM(); }
 function syncLLMInputs() {
   $$(".llm-row").forEach((row) => {
     const w = LLM[+row.dataset.i];
     w.enabled = $(".l-on", row).checked;
-    w.model = $(".l-model", row).value;
+    if ($(".l-model", row)) w.model = $(".l-model", row).value;
     if ($(".l-key", row)?.value) w.newKey = $(".l-key", row).value;
   });
 }
+async function llmRefresh(list) {
+  META.writers = list;
+  loadLLM();
+  buildNews();
+}
 $("#llm-list").addEventListener("click", async (e) => {
-  const row = e.target.closest(".llm-row");
+  const t = e.target;
+  if (t.closest(".n-open")) { LLM_OPEN.add("__new"); syncLLMInputs(); renderLLM(); $(".n-label").focus(); return; }
+  if (t.closest(".n-cancel")) { LLM_OPEN.delete("__new"); renderLLM(); return; }
+  if (t.closest(".n-save")) {
+    const box = t.closest(".l-new");
+    const body = { label: $(".n-label", box).value, base_url: $(".n-url", box).value, model: $(".n-model", box).value, key: $(".n-key", box).value };
+    try {
+      const list = await postJSON("/api/llm/custom", body);
+      LLM_OPEN.delete("__new");
+      toast(`✓ ${body.label} ajouté à la fin de la liste`);
+      llmRefresh(list);
+    } catch (err) { toast(err.message, true); }
+    return;
+  }
+  const row = t.closest(".llm-row");
   if (!row) return;
-  const i = +row.dataset.i;
-  if (e.target.dataset.mv) {
+  const i = +row.dataset.i, w = LLM[i];
+  if (t.closest(".l-open")) {
     syncLLMInputs();
-    const j = i + +e.target.dataset.mv;
+    LLM_OPEN.has(w.name) ? LLM_OPEN.delete(w.name) : LLM_OPEN.add(w.name);
+    renderLLM();
+    return;
+  }
+  if (t.dataset.mv) {
+    syncLLMInputs();
+    const j = i + +t.dataset.mv;
     if (j >= 0 && j < LLM.length) { [LLM[i], LLM[j]] = [LLM[j], LLM[i]]; renderLLM(); }
   }
-  if (e.target.classList.contains("l-list")) {
-    e.target.textContent = "…";
+  if (t.classList.contains("l-list")) {
+    t.textContent = "…";
     try {
-      const models = await api(`/api/llm/models/${LLM[i].name}`);
-      $(`#dl-${LLM[i].name}`).innerHTML = models.map((m) => `<option value="${esc(m)}">`).join("");
-      toast(`${models.length} modèles : clique dans le champ « modèle » pour choisir`);
+      const models = await api(`/api/llm/models/${w.name}`);
+      $(`#dl-${w.name}`).innerHTML = models.map((m) => `<option value="${esc(m)}">`).join("");
+      toast(`${models.length} modèles : clique dans le champ Modèle pour choisir`);
     } catch (err) { toast(err.message, true); }
-    e.target.textContent = "Lister";
+    t.textContent = "Lister";
+  }
+  if (t.classList.contains("l-delkey") && (await confirmBox(`Effacer la clé de ${w.label} du fichier .env ?`, "Effacer la clé"))) {
+    try { llmRefresh(await postJSON("/api/llm", { keys: { [w.name]: "" } })); toast("✓ Clé effacée"); }
+    catch (err) { toast(err.message, true); }
+  }
+  if (t.classList.contains("l-csave")) {
+    syncLLMInputs();
+    const body = { id: w.name, label: $(".l-label", row).value, base_url: $(".l-url", row).value, model: w.model, key: w.newKey || "" };
+    try { llmRefresh(await postJSON("/api/llm/custom", body)); toast("✓ Fournisseur enregistré"); }
+    catch (err) { toast(err.message, true); }
+  }
+  if (t.classList.contains("l-remove") && (await confirmBox(`Supprimer ${w.label} et sa clé ?`, "Supprimer"))) {
+    try { llmRefresh(await api(`/api/llm/custom/${w.name}`, { method: "DELETE" })); toast("✓ Fournisseur supprimé"); }
+    catch (err) { toast(err.message, true); }
   }
 });
+$("#llm-list").addEventListener("toggle", (e) => {
+  if (e.target.classList?.contains("llm-more")) e.target.open ? LLM_OPEN.add("__more") : LLM_OPEN.delete("__more");
+}, true);
 $("#llm-list").addEventListener("change", (e) => { if (e.target.classList.contains("l-on")) { syncLLMInputs(); renderLLM(); } });
 $("#llm-save").addEventListener("click", async () => {
   syncLLMInputs();
   const body = { writers: LLM.filter((w) => w.enabled).map((w) => w.name), models: {}, keys: {} };
   LLM.forEach((w) => { body.models[w.name] = w.model; if (w.newKey) body.keys[w.name] = w.newKey; });
-  try { await postJSON("/api/llm", body); toast("✓ IA rédactrices enregistrées"); await loadSettings(); }
+  try { llmRefresh(await postJSON("/api/llm", body)); toast("✓ IA rédactrices enregistrées"); }
   catch (err) { toast(err.message, true); }
 });
 

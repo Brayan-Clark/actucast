@@ -66,7 +66,7 @@ Tu peux aussi partir de **tes images et de tes textes** : un slide par image, et
 | | |
 |---|---|
 | 📰 **Actu automatique** | Flux RSS de vrais sites, tri des sujets les plus repris, lecture des articles, script écrit **uniquement avec les faits trouvés**, sources citées. Thèmes prêts à l'emploi ou sujet libre (« Formule 1 », « politique Madagascar »…). |
-| ✍️ **L'IA de ton choix** | Gemini, Claude, Codex, OpenRouter, OpenAI, Mistral, DeepSeek, Groq, ou en local avec Ollama et LM Studio. Si une IA ne répond pas, la suivante prend le relais. Sans IA, un script simple est fait à partir des résumés. |
+| ✍️ **L'IA de ton choix** | Gemini, Claude, Codex, OpenRouter, OpenAI, Mistral, DeepSeek, Grok, Groq, tout service compatible OpenAI, ou en local avec Ollama et LM Studio. Si une IA ne répond pas, la suivante prend le relais. Sans IA, un script simple est fait à partir des résumés. |
 | 🎙 **Voix** | ElevenLabs (émotions), MeloTTS et Piper (gratuits, en local). Une voix, un dialogue à deux voix, ou une voix par slide. Traduction automatique en anglais, espagnol et allemand. |
 | 🎬 **Deux rendus** | **Rapide** avec ffmpeg, ou **motion design** avec [HyperFrames](https://github.com/heygen-com/hyperframes) : titres animés mot à mot, chiffres clés, karaoké, transitions. |
 | 📐 **Tous les formats** | 16:9, 9:16 et 1:1 en un seul rendu. Il manque un format ? On l'ajoute plus tard, avec la même voix et la même musique, sans tout refaire. |
@@ -195,10 +195,12 @@ Chaque vidéo a son dossier `output/<date>_<nom>/` :
 | Claude | Claude Code (ton abonnement) | ✅ |
 | Codex | CLI `codex` (ton compte ChatGPT) | ✅ |
 | OpenRouter | clé `OPENROUTER_API_KEY` : des centaines de modèles | ✅ payant à l'usage |
-| OpenAI, Mistral, DeepSeek, Groq | clé API dans `.env` | — |
+| OpenAI, Mistral, DeepSeek, Grok (xAI), Groq | clé API dans `.env` | — |
+| Ton propre fournisseur | tout service compatible OpenAI : nom, adresse, modèle, clé | — |
 | Ollama, LM Studio | local, gratuit, sans internet (lent sans carte graphique) | — |
 
-Tout autre service compatible avec l'API OpenAI s'ajoute dans `config.json` → `llm_providers`.
+Tout autre service compatible avec l'API OpenAI (Together, Fireworks, un serveur vLLM chez toi…) s'ajoute dans
+*Réglages → IA rédactrices → Ajouter un fournisseur compatible OpenAI*. Les clés se modifient et s'effacent au même endroit.
 
 > ⚠️ Les photos des articles appartiennent à leurs auteurs. Pour une chaîne monétisée, préfère les images IA ou les tiennes.
 
@@ -249,6 +251,8 @@ barre de progression, et en 9:16 une **accroche** dès la première seconde (cha
 
 - Ordre d'essai dans `config.json` → `engines`, avec repli automatique (pas de clé, plus de crédits, pas d'internet…).
 - `voice_mode` : `per_video` (une voix), `alternate` (dialogue homme et femme, un slide sur deux), `per_slide`.
+  Si le premier moteur n'a qu'une voix dans la langue (MeloTTS), le dialogue prend sa deuxième voix dans un autre moteur.
+  Le genre de chaque voix est dans `voices.json` (`"gender": "f"` ou `"h"`).
   Un slide peut imposer sa voix : `"voice": "Tom"`.
 - **ElevenLabs** : mets ta clé dans *Réglages*, puis `./run.sh --list-elevenlabs-voices` et copie les `voice_id` dans
   `voices.json`. Balises d'émotion : `[laughs]` `[sighs]` `[excited]` `[whispers]`… (retirées des sous-titres).

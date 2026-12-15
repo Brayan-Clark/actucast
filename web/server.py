@@ -433,12 +433,56 @@ def api_llm():
         if k in known:
             models[k] = (m or "").strip()
     cfg["llm_models"] = {k: v for k, v in models.items() if v}
-    with open(os.path.join(ROOT, "config.json"), "w", encoding="utf-8") as f:
-        json.dump(cfg, f, ensure_ascii=False, indent=2)
+    save_config(cfg)
     keys = {known[k]["key_env"]: (v or "").strip() for k, v in (d.get("keys") or {}).items()
             if k in known and known[k].get("key_env") and v is not None}
     if keys:
         set_env(keys)
+    return jsonify(llm.status())
+
+
+def save_config(cfg):
+    with open(os.path.join(ROOT, "config.json"), "w", encoding="utf-8") as f:
+        json.dump(cfg, f, ensure_ascii=False, indent=2)
+
+
+@app.post("/api/llm/custom")
+def api_llm_custom():
+    """Ajoute (ou modifie) un fournisseur compatible OpenAI : nom, adresse, modèle, clé (optionnelle)."""
+    d = request.get_json(force=True) or {}
+    label, url = (d.get("label") or "").strip(), (d.get("base_url") or "").strip().rstrip("/")
+    if not label or not url.startswith(("http://", "https://")):
+        return jsonify({"error": "Donne un nom et une adresse qui commence par http:// ou https://"}), 400
+    cfg = proj.load_config()
+    pid = d.get("id") if str(d.get("id", "")).startswith("custom_") else llm.custom_id(label)
+    key_env = pid.upper() + "_API_KEY"
+    old = (cfg.get("llm_providers") or {}).get(pid, {})
+    has_key = bool((d.get("key") or "").strip()) or (old.get("key_env") and os.environ.get(old["key_env"]))
+    cfg.setdefault("llm_providers", {})[pid] = {"label": label, "base_url": url, "custom": True,
+                                                "key_env": key_env if has_key else None}
+    if (d.get("model") or "").strip():
+        cfg.setdefault("llm_models", {})[pid] = d["model"].strip()
+    writers = cfg.get("writers") or list(llm.DEFAULT_WRITERS)
+    if pid not in writers:
+        writers.append(pid)
+    cfg["writers"] = writers
+    save_config(cfg)
+    if (d.get("key") or "").strip():
+        set_env({key_env: d["key"].strip()})
+    return jsonify(llm.status())
+
+
+@app.delete("/api/llm/custom/<pid>")
+def api_llm_custom_delete(pid):
+    cfg = proj.load_config()
+    p = (cfg.get("llm_providers") or {}).pop(pid, None)
+    if not p or not pid.startswith("custom_"):
+        return jsonify({"error": "fournisseur personnalisé introuvable"}), 404
+    cfg["writers"] = [w for w in cfg.get("writers") or [] if w != pid]
+    (cfg.get("llm_models") or {}).pop(pid, None)
+    save_config(cfg)
+    if p.get("key_env"):
+        set_env({p["key_env"]: ""})
     return jsonify(llm.status())
 
 

@@ -5,7 +5,7 @@ saturé, quota épuisé...), le suivant prend le relais. Si aucun ne répond : s
 
 Trois familles :
   - CLI déjà connectés à ton compte : gemini (gemini-api), claude (Claude Code), codex (Codex / ChatGPT)
-  - API « compatible OpenAI » avec une clé dans .env : openrouter, openai, mistral, deepseek, groq
+  - API « compatible OpenAI » avec une clé dans .env : openrouter, openai, mistral, deepseek, xai (Grok), groq
     (+ tout autre service compatible, à ajouter dans config.json -> "llm_providers")
   - local et gratuit, sans internet : ollama, lmstudio (le serveur doit être lancé)
 
@@ -39,6 +39,8 @@ PRESETS = {
                 "model": "mistral-large-latest", "signup": "https://console.mistral.ai/api-keys"},
     "deepseek": {"label": "DeepSeek (pas cher)", "base_url": "https://api.deepseek.com/v1", "key_env": "DEEPSEEK_API_KEY",
                  "model": "deepseek-chat", "signup": "https://platform.deepseek.com/api_keys"},
+    "xai": {"label": "Grok (xAI)", "base_url": "https://api.x.ai/v1", "key_env": "XAI_API_KEY",
+            "model": "", "signup": "https://console.x.ai"},
     "groq": {"label": "Groq (très rapide)", "base_url": "https://api.groq.com/openai/v1", "key_env": "GROQ_API_KEY",
              "model": "", "signup": "https://console.groq.com/keys"},
     "ollama": {"label": "Ollama (local, gratuit)", "base_url": "http://127.0.0.1:11434/v1", "key_env": None,
@@ -139,8 +141,13 @@ def status(cfg=None):
         out.append({"name": k, "label": p.get("label", k), "kind": p["kind"], "enabled": k in order,
                     "available": ok, "reason": why, "model": p.get("model", ""), "search": bool(p.get("search")),
                     "key_env": p.get("key_env"), "has_key": bool(p.get("key_env") and os.environ.get(p["key_env"])),
-                    "signup": p.get("signup", "")})
+                    "signup": p.get("signup", ""), "custom": bool(p.get("custom")), "base_url": p.get("base_url", "")})
     return out
+
+
+def custom_id(label):
+    slug = re.sub(r"[^a-z0-9]+", "_", label.lower()).strip("_")[:24] or "perso"
+    return "custom_" + slug
 
 
 def has(name):
