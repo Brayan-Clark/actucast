@@ -50,6 +50,7 @@
     "codex",
     "claude",
     "openrouter",
+    "groq",
     "gemini",
     "ollama",
     "lmstudio"
@@ -59,7 +60,8 @@
     "claude": "sonnet",
     "openrouter": "openrouter/auto-beta",
     "mistral": "mistral-large-latest",
-    "deepseek": "deepseek-chat"
+    "deepseek": "deepseek-chat",
+    "groq": "qwen/qwen3.8-27b"
   },
   "news": {
     "hours": 48,
