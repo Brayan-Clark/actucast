@@ -116,6 +116,8 @@
                 <select id="text_style"><option value="auto">Auto</option><option value="subtitle">Sous-titres en bas</option><option value="center">Centré en grand</option></select></div>
               <div class="field"><label for="resolution">Qualité</label>
                 <select id="resolution"><option value="720">720p (rapide)</option><option value="1080">1080p (HD)</option></select></div>
+              <div class="field"><label for="cover">Slide d'ouverture</label>
+                <select id="cover"><option value="mosaic">Mosaïque des sujets</option><option value="summary">Sommaire (liste numérotée)</option><option value="first">Image du 1er sujet</option><option value="ai">Image générée par IA</option><option value="none">Fond du thème</option></select></div>
               <div class="field"><label for="translate">Langue</label>
                 <select id="translate"><option value="">Langue du script</option><option value="fr">Français</option><option value="en">Anglais (traduction auto)</option><option value="es">Espagnol (traduction auto)</option><option value="de">Allemand (traduction auto)</option></select></div>
             </div>
@@ -131,8 +133,9 @@
               <label class="toggle"><input type="checkbox" id="progress_bar"><span></span>Barre de progression</label>
               <label class="toggle" data-only="hf"><input type="checkbox" id="highlights"><span></span>Chiffres clés animés</label>
               <label class="toggle"><input type="checkbox" id="hook"><span></span>Accroche en 9:16</label>
-              <label class="toggle" id="ai-toggle"><input type="checkbox" id="ai_images"><span></span>Images IA (Gemini)</label>
+              <label class="toggle" id="ai-toggle" title="Pour chaque slide sans image, une image est générée à partir de sa description (Réglages → Images)"><input type="checkbox" id="ai_images"><span></span>Générer les images manquantes</label>
             </div>
+            <p class="muted small" id="opts-hint"></p>
             <div class="field"><label for="hashtags">Hashtags de la description</label><input id="hashtags" placeholder="#tech #IA"></div>
           </details>
 
@@ -209,6 +212,7 @@
         <a href="#set-brand">Image de marque</a>
         <a href="#set-voices">Voix</a>
         <a href="#set-llm">IA rédactrices</a>
+        <a href="#set-images">Images</a>
         <a href="#set-publish">Publication</a>
       </nav>
       <div class="settings-body">
@@ -276,6 +280,20 @@
             <div class="set-control">
               <div id="llm-list"></div>
               <div class="row end"><button class="btn primary" id="llm-save">Enregistrer les IA</button></div>
+            </div>
+          </div>
+        </section>
+
+        <section class="set-section" id="set-images">
+          <h2>Images</h2>
+          <div class="set-row stacked">
+            <div class="set-label"><b>Qui dessine les images générées</b>
+              <p>Sert au bouton « Générer » d'un slide, à l'option « Générer les images manquantes » et à la couverture « Image générée par IA ».
+              Les fournisseurs sont essayés dans l'ordre. Pollinations est gratuit et sans inscription, mais lent (une image toutes les 45 secondes).
+              Le bouton « Chercher » d'un slide, lui, n'utilise aucun de ces services : il cherche des images libres de droits.</p></div>
+            <div class="set-control">
+              <div id="img-list"></div>
+              <div class="row end"><button class="btn primary" id="img-save">Enregistrer</button></div>
             </div>
           </div>
         </section>

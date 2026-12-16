@@ -50,6 +50,7 @@ def normalize_slide(raw, base_dir):
         "voice": (raw.get("voice") or "").strip() or None,    # voix imposée pour ce slide (dialogue)
         "image_credit": raw.get("image_credit"),
         "sources": raw.get("sources") or [],
+        "cover": bool(raw.get("cover")),                      # slide d'ouverture : mosaïque / sommaire des sujets
     }
     media = raw.get("image") or raw.get("media") or raw.get("video")
     if media:

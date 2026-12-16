@@ -38,6 +38,7 @@ def overrides_from(args):
         "mode": args.mode, "theme": args.theme, "resolution": args.res, "voice": args.voice,
         "engine": args.engine, "seed": args.seed, "transitions": args.transitions, "title": args.title,
         "text_style": args.text_style, "renderer": args.renderer, "voice_mode": args.voice_mode,
+        "cover": args.cover,
     }
     if args.preview:
         o["preview"] = True
@@ -217,6 +218,8 @@ def main():
     g.add_argument("--engine", choices=voices.DEFAULT_ENGINES, help="force un moteur de voix")
     g.add_argument("--seed", type=int, help="refaire exactement les mêmes choix aléatoires")
     g.add_argument("--renderer", choices=["ffmpeg", "hyperframes"], help="ffmpeg = rapide ; hyperframes = motion design")
+    g.add_argument("--cover", choices=["mosaic", "summary", "first", "ai", "none"],
+                   help="slide d'ouverture de l'actu : mosaïque, sommaire, image du 1er sujet, image IA, fond du thème")
     g.add_argument("--voice-mode", choices=["per_video", "per_slide", "alternate"],
                    help="une voix / une par slide / deux voix en alternance (dialogue)")
     g.add_argument("--lang", help="langue de la vidéo (fr, en, es...) : traduit le projet si besoin")

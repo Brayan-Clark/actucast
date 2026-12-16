@@ -101,7 +101,7 @@ function showTab(name) {
 
 // ------------------------------------------------------------------ slides
 function newSlide(media = null, extra = {}) {
-  return { id: uid(), text: "", title: "", duration: "", image_prompt: "", highlight: "", voice: "", image_credit: null, sources: [], media, ...extra };
+  return { id: uid(), text: "", title: "", duration: "", image_prompt: "", highlight: "", voice: "", image_credit: null, sources: [], cover: false, media, ...extra };
 }
 
 function renderSlides() {
@@ -113,9 +113,12 @@ function renderSlides() {
   }
   box.innerHTML = state.slides.map((s, i) => {
     const m = s.media;
+    const COVER = { mosaic: "mosaïque des sujets", summary: "sommaire des sujets", first: "image du 1er sujet", ai: "image générée par IA", none: "fond du thème" };
+    const isCover = !m && i === 0 && s.cover;
     const thumb = m
       ? (m.kind === "video" ? `<video src="${m.url}" muted preload="metadata"></video><span class="badge">🎞 vidéo</span>` : `<img src="${m.url}" alt="">`)
-      : `<div class="ph">📝 Slide texte<br><span class="small">fond du thème${META?.ai_images ? "<br>ou image IA" : ""}</span></div>`;
+      : isCover ? `<div class="ph cover-ph"><b>Couverture</b><span class="small">${COVER[state.options.cover || "mosaic"]}</span></div>`
+      : `<div class="ph">Slide texte<br><span class="small">fond du thème${state.options.ai_images ? "<br>ou image générée" : ""}</span></div>`;
     return `<div class="slide" draggable="true" data-id="${s.id}">
       <div class="handle" title="Glisser pour déplacer"><span class="num">${i + 1}</span>⋮⋮</div>
       <div class="thumb" title="Cliquer pour ${m ? "remplacer" : "ajouter"} l'image">${thumb}
@@ -131,9 +134,12 @@ function renderSlides() {
           <input class="s-voice" placeholder="Voix (optionnel)" title="Nom (ou partie du nom) d'une voix pour ce slide" value="${esc(s.voice)}">
         </div>
         ${s.image_credit ? `<span class="muted small">Image : ${esc(s.image_credit)}</span>` : ""}
-        ${!m && META?.ai_images ? `<input class="s-prompt" placeholder="🖼 Prompt d'image IA (optionnel, si « Images IA » est activé)" value="${esc(s.image_prompt)}">` : ""}
+        ${!m && !isCover ? `<input class="s-prompt" placeholder="Description de l'image (pour la générer ou la chercher)" value="${esc(s.image_prompt)}">` : ""}
+        ${!m && i === 0 ? `<label class="toggle small-toggle"><input type="checkbox" class="s-cover" ${s.cover ? "checked" : ""}><span></span>Slide de couverture (style dans Plus de réglages)</label>` : ""}
         <div class="slide-foot">
           <span class="muted small s-est"></span><span class="spacer"></span>
+          ${!isCover ? `<button class="btn tiny ghost" data-act="isearch" title="Images libres de droits (Wikimedia, Openverse) et images des articles cités">Chercher une image</button>
+          <button class="btn tiny ghost" data-act="igen" title="Générer une image à partir de la description (Réglages → Images)">Générer</button>` : ""}
           ${m ? `<button class="btn tiny ghost" data-act="unmedia" title="Retirer l'image">Sans image</button>` : ""}
           <button class="btn tiny ghost" data-act="up" title="Monter">↑</button>
           <button class="btn tiny ghost" data-act="down" title="Descendre">↓</button>
@@ -159,6 +165,7 @@ $("#slides").addEventListener("input", (e) => {
   if (e.target.classList.contains("s-prompt")) s.image_prompt = e.target.value;
   if (e.target.classList.contains("s-hl")) s.highlight = e.target.value;
   if (e.target.classList.contains("s-voice")) s.voice = e.target.value;
+  if (e.target.classList.contains("s-cover")) { s.cover = e.target.checked; saveDraft(); return renderSlides(); }
   saveDraft();
 });
 
@@ -174,9 +181,88 @@ $("#slides").addEventListener("click", async (e) => {
   if (act === "up" && i > 0) [state.slides[i - 1], state.slides[i]] = [state.slides[i], state.slides[i - 1]];
   if (act === "down" && i < state.slides.length - 1) [state.slides[i + 1], state.slides[i]] = [state.slides[i], state.slides[i + 1]];
   if (act === "unmedia") { s.media = null; s.image_credit = null; }
+  if (act === "isearch") return openImageSearch(s);
+  if (act === "igen") return openImageGen(s);
   saveDraft();
   renderSlides();
 });
+
+// ------------------------------------------------------------------ images d'un slide : chercher / générer
+function setSlideImage(s, media, credit) {
+  s.media = media;
+  s.image_credit = credit || null;
+  s.cover = false;
+  saveDraft();
+  renderSlides();
+}
+
+function openImageSearch(s) {
+  const body = modal(`<h3>Chercher une image</h3>
+    <p class="muted small">Images libres de droits (Wikimedia Commons, Openverse : usage commercial permis) et images des articles cités par ce slide. L'auteur et la licence sont ajoutés au crédit.</p>
+    <div class="row"><input id="is-q" placeholder="Mots-clés, en anglais de préférence"><button class="btn" id="is-go">Chercher</button>
+      <button class="btn ghost" id="is-ai" title="L'IA rédactrice active propose les mots-clés">Mots-clés par l'IA</button></div>
+    <div id="is-res" class="img-grid"><p class="muted">Recherche…</p></div>`);
+  $(".modal-box").classList.add("wide");
+  const slide = { title: s.title, text: s.text, image_prompt: s.image_prompt };
+  const run = async (opts = {}) => {
+    const res = $("#is-res", body);
+    res.innerHTML = `<p class="muted">${opts.ai ? "L'IA choisit les mots-clés, puis recherche…" : "Recherche…"}</p>`;
+    try {
+      const r = await postJSON("/api/images/search", { query: $("#is-q", body).value, slide, sources: s.sources || [], ...opts });
+      $("#is-q", body).value = r.query;
+      res.innerHTML = r.results.length ? r.results.map((x, k) => `<button class="img-pick" data-k="${k}" title="${esc(x.title)}">
+          <img src="${esc(x.thumb)}" alt="" loading="lazy" referrerpolicy="no-referrer">
+          <span class="small">${esc(x.source)}${x.license ? ` · ${esc(x.license)}` : ""}</span></button>`).join("")
+        : `<p class="muted">Aucune image pour « ${esc(r.query)} ». Essaie d'autres mots, plus concrets, en anglais.</p>`;
+      if (r.errors.length) res.insertAdjacentHTML("beforeend", `<p class="muted small full">Indisponible pour l'instant : ${esc(r.errors.join(" ; "))}</p>`);
+      res.onclick = async (e) => {
+        const b = e.target.closest(".img-pick");
+        if (!b) return;
+        b.classList.add("busy");
+        try {
+          const p = await postJSON("/api/images/pick", r.results[+b.dataset.k]);
+          setSlideImage(s, p.media, p.credit);
+          closeModal();
+          toast("✓ Image ajoutée au slide");
+        } catch (err) { b.classList.remove("busy"); toast(err.message, true); }
+      };
+    } catch (err) { res.innerHTML = `<p class="muted">${esc(err.message)}</p>`; }
+  };
+  $("#is-go", body).onclick = () => run();
+  $("#is-q", body).onkeydown = (e) => { if (e.key === "Enter") run(); };
+  $("#is-ai", body).onclick = () => run({ ai: true });
+  run();
+}
+
+function openImageGen(s) {
+  const provs = (META.image_gen || []).filter((w) => w.enabled && w.available);
+  const body = modal(`<h3>Générer une image</h3>
+    <div class="field"><label>Description (en anglais, c'est mieux compris)</label>
+      <textarea id="ig-p" rows="3" placeholder="Vide : faite à partir du titre et du texte du slide">${esc(s.image_prompt)}</textarea></div>
+    <div class="row wrap"><select id="ig-prov"><option value="">Premier fournisseur prêt</option>${provs.map((w) => `<option value="${w.name}">${esc(w.label)}</option>`).join("")}</select>
+      <button class="btn primary" id="ig-go">Générer</button></div>
+    <p class="muted small" id="ig-msg">${provs.length ? esc(provs[0].cost) : "Aucun fournisseur d'images prêt : voir Réglages → Images."}</p>
+    <div id="ig-out"></div>`);
+  let seed = 0;
+  $("#ig-prov", body).onchange = (e) => { const w = provs.find((x) => x.name === e.target.value) || provs[0]; if (w) $("#ig-msg", body).textContent = w.cost; };
+  $("#ig-go", body).onclick = async () => {
+    const btn = $("#ig-go", body);
+    btn.disabled = true;
+    $("#ig-out", body).innerHTML = `<p class="muted">Génération en cours… (jusqu'à une minute avec l'offre gratuite)</p>`;
+    try {
+      const r = await postJSON("/api/images/generate", { prompt: $("#ig-p", body).value, slide: { title: s.title, text: s.text },
+        provider: $("#ig-prov", body).value, seed: seed || undefined });
+      $("#ig-out", body).innerHTML = `<img class="ig-img" src="${r.media.url}" alt="">
+        <div class="row end"><button class="btn ghost" id="ig-again">Une autre</button><button class="btn primary" id="ig-keep">Garder cette image</button></div>`;
+      $("#ig-keep", body).onclick = () => {
+        if (!$("#ig-p", body).value.trim()) s.image_prompt = r.prompt;
+        setSlideImage(s, r.media, r.credit); closeModal(); toast("✓ Image ajoutée au slide");
+      };
+      $("#ig-again", body).onclick = () => { seed = Math.floor(Math.random() * 1e6) + 1; $("#ig-go", body).click(); };
+    } catch (err) { $("#ig-out", body).innerHTML = `<p class="muted">${esc(err.message)}</p>`; }
+    btn.disabled = false;
+  };
+}
 
 function pickFileFor(slide) {
   const inp = document.createElement("input");
@@ -274,7 +360,7 @@ $("#btn-add-text").addEventListener("click", () => {
 function applyImport(data, replace = true) {
   const slides = data.slides.map((s) => newSlide(s.media, {
     text: s.text || "", title: s.title || "", duration: s.duration || "", image_prompt: s.image_prompt || "",
-    highlight: s.highlight || "", voice: s.voice || "", image_credit: s.image_credit || null, sources: s.sources || [] }));
+    highlight: s.highlight || "", voice: s.voice || "", image_credit: s.image_credit || null, sources: s.sources || [], cover: !!s.cover && !s.media }));
   state.slides = replace ? slides : state.slides.concat(slides);
   if (data.title) state.title = data.title;
   if (data.hashtags?.length) state.hashtags = data.hashtags.join(" ");
@@ -349,7 +435,7 @@ $("#hashtags").addEventListener("input", (e) => { state.hashtags = e.target.valu
 function buildSettings() {
   const d = META.defaults;
   const o = state.options;
-  for (const k of ["mode", "theme", "transitions", "text_style", "resolution", "music_volume", "renderer", "voice_mode", ...BOOL_OPTS]) if (o[k] === undefined) o[k] = d[k];
+  for (const k of ["mode", "theme", "transitions", "text_style", "resolution", "music_volume", "renderer", "voice_mode", "cover", ...BOOL_OPTS]) if (o[k] === undefined) o[k] = d[k];
   if (o.translate === undefined) o.translate = "";
   if (o.renderer === "hyperframes" && !META.hyperframes.ok) o.renderer = "ffmpeg";
   if (!o.formats) o.formats = [...d.formats];
@@ -369,7 +455,6 @@ function buildSettings() {
 
   $("#themes").innerHTML = META.themes.map((t) => `<button class="theme" data-value="${t.key}">
     <div class="sw" style="background:${t.bg}">${t.colors.map((c) => `<i style="background:${c}"></i>`).join("")}</div><b>${esc(t.name)}</b></button>`).join("");
-  $("#ai-toggle").classList.toggle("hidden", !META.ai_images);
 
   syncSettings();
 }
@@ -384,7 +469,11 @@ function syncSettings() {
   $$("[data-only=hf]").forEach((el) => el.classList.toggle("hidden", o.renderer !== "hyperframes"));
   $$("#formats button").forEach((b) => b.classList.toggle("active", o.formats.includes(b.dataset.value)));
   $$("#themes .theme").forEach((b) => b.classList.toggle("active", b.dataset.value === o.theme));
-  for (const k of ["transitions", "text_style", "resolution", "music_volume", "voice_mode", "translate"]) $("#" + k).value = o[k] ?? "";
+  for (const k of ["transitions", "text_style", "resolution", "music_volume", "voice_mode", "translate", "cover"]) $("#" + k).value = o[k] ?? "";
+  const gen = (META.image_gen || []).filter((w) => w.enabled && w.available);
+  $("#opts-hint").textContent = (o.ai_images || o.cover === "ai")
+    ? (gen.length ? `Images générées par : ${gen.map((w) => w.label.split(" (")[0]).join(", puis ")}.${gen[0].name === "pollinations" ? " Pollinations gratuit : compte 45 s par image." : ""}`
+      : "Aucun fournisseur d'images prêt : voir Réglages → Images.") : "";
   $("#voice").value = o.voice || "";
   BOOL_OPTS.forEach((k) => { $("#" + k).checked = !!o[k]; });
   const voice = o.mode === "voice";
@@ -422,11 +511,11 @@ $("#themes").addEventListener("click", (e) => {
   state.options.theme = b.dataset.value;
   syncSettings(); saveDraft();
 });
-["transitions", "text_style", "resolution", "music_volume", "voice", "voice_mode", "translate"].forEach((k) =>
+["transitions", "text_style", "resolution", "music_volume", "voice", "voice_mode", "translate", "cover"].forEach((k) =>
   $("#" + k).addEventListener("input", (e) => {
     state.options[k] = k === "resolution" ? +e.target.value : k === "music_volume" ? +e.target.value : e.target.value;
     saveDraft();
-    if (k === "voice" || k === "voice_mode") syncSettings();
+    if (k === "voice" || k === "voice_mode" || k === "cover") syncSettings();
   }));
 BOOL_OPTS.forEach((k) => $("#" + k).addEventListener("change", (e) => { state.options[k] = e.target.checked; syncSettings(); saveDraft(); }));
 
@@ -460,8 +549,8 @@ function payload() {
   return {
     title: state.title, hashtags: state.hashtags, hook: state.hook, youtube_title: state.youtube_title,
     sources: state.sources, lang: state.lang,
-    slides: state.slides.map(({ text, title, duration, image_prompt, media, highlight, voice, image_credit, sources }) =>
-      ({ text, title, duration, image_prompt, media, highlight, voice, image_credit, sources })),
+    slides: state.slides.map(({ text, title, duration, image_prompt, media, highlight, voice, image_credit, sources, cover }) =>
+      ({ text, title, duration, image_prompt, media, highlight, voice, image_credit, sources, cover })),
     options: renderOptions(),
   };
 }
@@ -1049,9 +1138,73 @@ function renderLLM() {
       <div class="row end"><button class="btn ghost n-cancel">Annuler</button><button class="btn primary n-save">Ajouter</button></div>
     </div>` : `<button class="btn ghost n-open">Ajouter un fournisseur compatible OpenAI</button>`}</div>`;
 }
-function loadLLM() { LLM = META.writers.map((w) => ({ ...w })); renderLLM(); }
+function loadLLM() { LLM = META.writers.map((w) => ({ ...w })); renderLLM(); loadImg(); }
+
+// ------------------------------------------------------------------ fournisseurs d'images
+let IMG = [];
+const IMG_OPEN = new Set();
+function renderImg() {
+  $("#img-list").innerHTML = IMG.map((w, i) => {
+    const open = IMG_OPEN.has(w.name);
+    return `<div class="llm-row ${w.enabled ? "" : "off"} ${open ? "open" : ""}" data-i="${i}">
+    <div class="l-head">
+      <label class="toggle" title="Utiliser ce fournisseur"><input type="checkbox" class="l-on" ${w.enabled ? "checked" : ""}><span></span></label>
+      <button class="l-open" aria-expanded="${open}">
+        <span class="l-title"><b>${esc(w.label)}</b><span class="muted small">${esc(w.cost)}${w.model ? `, ${esc(w.model)}` : ""}</span></span>
+        <span class="pill ${w.available ? "on" : "off"}">${w.available ? "prêt" : esc(w.reason)}</span>
+        <span class="chev" aria-hidden="true"></span>
+      </button>
+      <div class="l-move"><button class="btn tiny ghost" data-mv="-1" aria-label="Monter">↑</button><button class="btn tiny ghost" data-mv="1" aria-label="Descendre">↓</button></div>
+    </div>
+    ${open ? `<div class="l-body">
+      <div class="field"><label>Modèle</label><input class="l-model" value="${esc(w.model)}" placeholder="${w.name === "pollinations" ? "par défaut" : w.name === "gemini" ? "par défaut" : "nom du modèle d'image"}"></div>
+      ${w.key_env ? `<div class="field"><label>Clé API${w.key_optional ? " (facultative)" : ""}</label><div class="row wrap">
+        <input class="l-key" type="password" autocomplete="off" placeholder="${w.has_key ? "clé enregistrée, laisser vide pour la garder" : esc(w.key_env)}">
+        ${w.has_key ? `<button class="btn tiny ghost danger l-delkey">Effacer la clé</button>` : ""}
+        <a class="small" href="${esc(w.signup)}" target="_blank" rel="noopener">${w.key_optional ? "Créer un compte" : "Obtenir une clé"}</a></div>
+        ${["openai", "xai"].includes(w.name) ? `<p class="hint">Même clé que l'IA rédactrice ${w.name === "xai" ? "Grok" : "OpenAI"}.</p>` : ""}</div>`
+      : `<p class="hint">Utilise la clé du CLI gemini-api (gemini-api configure). La facturation Google doit être activée.</p>`}
+    </div>` : ""}</div>`;
+  }).join("");
+}
+function loadImg() { IMG = (META.image_gen || []).map((w) => ({ ...w })); renderImg(); }
+function syncImgInputs() {
+  $$("#img-list .llm-row").forEach((row) => {
+    const w = IMG[+row.dataset.i];
+    w.enabled = $(".l-on", row).checked;
+    if ($(".l-model", row)) w.model = $(".l-model", row).value.trim();
+    if ($(".l-key", row)?.value) w.newKey = $(".l-key", row).value;
+  });
+}
+async function saveImg(keys = {}) {
+  syncImgInputs();
+  IMG.forEach((w) => { if (w.newKey) keys[w.key_env] = w.newKey; });
+  const r = await postJSON("/api/images/config", { providers: IMG.map(({ name, enabled, model }) => ({ name, enabled, model })), keys });
+  META.image_gen = r.providers;
+  META.ai_images = r.providers.some((w) => w.enabled && w.available);
+  loadImg();
+  syncSettings();
+}
+$("#img-list").addEventListener("click", async (e) => {
+  const row = e.target.closest(".llm-row");
+  if (!row) return;
+  const i = +row.dataset.i, w = IMG[i];
+  if (e.target.closest(".l-open")) { syncImgInputs(); IMG_OPEN.has(w.name) ? IMG_OPEN.delete(w.name) : IMG_OPEN.add(w.name); renderImg(); return; }
+  if (e.target.dataset.mv) {
+    syncImgInputs();
+    const j = i + +e.target.dataset.mv;
+    if (j >= 0 && j < IMG.length) { [IMG[i], IMG[j]] = [IMG[j], IMG[i]]; renderImg(); }
+  }
+  if (e.target.classList.contains("l-delkey") && (await confirmBox(`Effacer la clé ${w.key_env} du fichier .env ?`, "Effacer la clé"))) {
+    try { await saveImg({ [w.key_env]: "" }); toast("✓ Clé effacée"); } catch (err) { toast(err.message, true); }
+  }
+});
+$("#img-list").addEventListener("change", (e) => { if (e.target.classList.contains("l-on")) { syncImgInputs(); renderImg(); } });
+$("#img-save").addEventListener("click", async () => {
+  try { await saveImg(); toast("✓ Fournisseurs d'images enregistrés"); } catch (err) { toast(err.message, true); }
+});
 function syncLLMInputs() {
-  $$(".llm-row").forEach((row) => {
+  $$("#llm-list .llm-row").forEach((row) => {
     const w = LLM[+row.dataset.i];
     w.enabled = $(".l-on", row).checked;
     if ($(".l-model", row)) w.model = $(".l-model", row).value;

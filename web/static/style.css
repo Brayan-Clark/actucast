@@ -334,3 +334,20 @@ button.tag.add:disabled { cursor: progress; color: var(--bandeau); border-color:
   padding: 11px 18px; border-radius: var(--r-m); box-shadow: 0 12px 32px rgba(0, 0, 0, .45); max-width: 90vw; font-weight: 600; }
 .toast.error { background: var(--direct); color: #1e0605; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+
+/* ---------- images d'un slide : chercher / générer, couverture */
+.thumb .cover-ph { display: flex; flex-direction: column; gap: 4px; align-items: center; justify-content: center; height: 100%;
+  border: 1px dashed var(--bandeau); border-radius: inherit; color: var(--papier); }
+.thumb .cover-ph b { color: var(--bandeau); }
+.small-toggle { font-size: 12.5px; color: var(--brume); margin-top: 2px; }
+.img-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 10px; margin-top: 14px;
+  max-height: 62vh; overflow: auto; padding-right: 4px; }
+.img-grid .full { grid-column: 1 / -1; }
+.img-pick { display: flex; flex-direction: column; gap: 4px; padding: 0; background: var(--encre-2); border: 1px solid var(--cable);
+  border-radius: var(--r-m); overflow: hidden; cursor: pointer; text-align: left; color: var(--brume); }
+.img-pick img { width: 100%; aspect-ratio: 16 / 10; object-fit: cover; display: block; background: var(--regie); }
+.img-pick span { padding: 2px 8px 7px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.img-pick:hover, .img-pick:focus-visible { border-color: var(--bandeau); outline: none; }
+.img-pick.busy { opacity: .5; pointer-events: none; }
+.ig-img { width: 100%; border-radius: var(--r-m); margin: 12px 0; display: block; }
+#is-q { flex: 1; }

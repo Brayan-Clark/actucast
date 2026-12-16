@@ -607,11 +607,9 @@ def build(topic_key=None, *, subject=None, hours=48, stories=None, lang="fr", im
     missing = sum(1 for s in slides[1:-1] if not s.get("image")) if images == "source" else 0
     if missing:
         log(f"   🖼  {missing} slide(s) sans photo d'article → fond du thème (ou image IA si l'option est activée)")
-    # l'intro reprend l'image du premier sujet
-    if images == "source" and slides and not slides[0].get("image"):
-        first = next((s for s in slides[1:] if s.get("image")), None)
-        if first:
-            slides[0]["image"], slides[0]["image_credit"] = first["image"], first.get("image_credit")
+    # l'intro devient une couverture (mosaïque ou sommaire des sujets, voir l'option « cover » du rendu)
+    if slides and not slides[0].get("image"):
+        slides[0]["cover"] = True
 
     sources = [{"title": stories_list[i - 1]["title"], "url": stories_list[i - 1]["link"],
                 "source": stories_list[i - 1]["source"]} for i in used]

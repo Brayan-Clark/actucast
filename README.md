@@ -71,7 +71,7 @@ Tu peux aussi partir de **tes images et de tes textes** : un slide par image, et
 | 🎬 **Deux rendus** | **Rapide** avec ffmpeg, ou **motion design** avec [HyperFrames](https://github.com/heygen-com/hyperframes) : titres animés mot à mot, chiffres clés, karaoké, transitions. |
 | 📐 **Tous les formats** | 16:9, 9:16 et 1:1 en un seul rendu. Il manque un format ? On l'ajoute plus tard, avec la même voix et la même musique, sans tout refaire. |
 | 📣 **Kit de publication** | Un texte adapté à chaque réseau (longueur, ton, hashtags, liens), avec compteurs de caractères et boutons Copier. Envoi direct sur YouTube. |
-| 🖼 **Images** | Photos des articles avec leur crédit, images générées par IA, ou fonds du thème. Images et vidéos à toi, glissées dans l'éditeur. |
+| 🖼 **Images** | Photos des articles avec leur crédit, **recherche d'images libres de droits** par slide (Wikimedia Commons, Openverse), **génération par IA** (Pollinations gratuit, Gemini, OpenAI, Grok), images et vidéos à toi. Slide d'ouverture en **mosaïque** ou en **sommaire** des sujets. |
 | 🧰 **Pratique** | Aperçu rapide en 20 s, historique, « Refaire » avec une autre voix, miniatures, sous-titres `.srt`, chapitres YouTube, son normalisé à -14 LUFS. |
 | 🔒 **Local** | Tout tourne sur ta machine. Les clés restent dans `.env`. Seules les IA en ligne que tu choisis reçoivent le texte des articles. |
 
@@ -202,7 +202,35 @@ Chaque vidéo a son dossier `output/<date>_<nom>/` :
 Tout autre service compatible avec l'API OpenAI (Together, Fireworks, un serveur vLLM chez toi…) s'ajoute dans
 *Réglages → IA rédactrices → Ajouter un fournisseur compatible OpenAI*. Les clés se modifient et s'effacent au même endroit.
 
-> ⚠️ Les photos des articles appartiennent à leurs auteurs. Pour une chaîne monétisée, préfère les images IA ou les tiennes.
+> ⚠️ Les photos des articles appartiennent à leurs auteurs. Pour une chaîne monétisée, préfère les images libres de droits
+> (bouton « Chercher une image »), les images générées ou les tiennes.
+
+### Images d'un slide
+
+Chaque slide a deux boutons :
+
+- **Chercher une image** : images libres de droits de [Wikimedia Commons](https://commons.wikimedia.org) et
+  [Openverse](https://openverse.org) (licences qui permettent l'usage commercial), plus les images des articles cités.
+  Aucune clé. L'auteur et la licence sont ajoutés au crédit. « Mots-clés par l'IA » demande à l'IA rédactrice active
+  de choisir les mots-clés.
+- **Générer** : une image faite par IA à partir de la description du slide, avec un aperçu avant de la garder.
+
+| Fournisseur d'images | Accès | Coût |
+|---|---|---|
+| [Pollinations](https://pollinations.ai) | sans inscription | gratuit : 1 image / 45 s, petit filigrane (une clé gratuite `POLLINATIONS_API_KEY` l'enlève) |
+| Gemini | CLI `gemini-api` | payant : l'offre gratuite de Google ne donne aucune image |
+| OpenAI (gpt-image) | `OPENAI_API_KEY` | payant |
+| Grok Imagine (xAI) | `XAI_API_KEY` | payant |
+
+L'ordre se règle dans *Réglages → Images*. L'option « Générer les images manquantes » le fait pour tous les slides sans image.
+
+> Pourquoi pas duck.ai ? DuckDuckGo n'a pas d'API publique, et ses conditions d'utilisation interdisent l'accès automatisé.
+
+### Slide d'ouverture
+
+Le premier slide de l'actu (« Au programme ») devient une **couverture**, dessinée pour chaque format.
+Le style se choisit dans *Plus de réglages* (ou `--cover`) : mosaïque des sujets (défaut), sommaire numéroté,
+image du 1er sujet, image générée par IA, ou fond du thème.
 
 ## Publier sur les réseaux
 
@@ -337,7 +365,8 @@ actucast/
 - Tout tourne en local ; l'interface n'écoute que sur `127.0.0.1`.
 - Les clés API sont dans `.env`, les jetons YouTube dans `.secrets/` (lisibles par toi seul). Ni l'un ni l'autre n'est versionné.
 - Ce qui sort de ta machine : les requêtes vers les flux RSS et les sites d'articles, le texte envoyé à l'IA rédactrice que
-  tu as choisie, le texte envoyé à ElevenLabs si tu l'utilises, et les vidéos que tu publies sur YouTube.
+  tu as choisie, le texte envoyé à ElevenLabs si tu l'utilises, les mots-clés des recherches d'images (Wikimedia,
+  Openverse), la description des images générées (au fournisseur choisi), et les vidéos que tu publies sur YouTube.
 - Avec Ollama ou LM Studio et les voix Piper ou MeloTTS, rien ne part vers une IA en ligne.
 
 ## Feuille de route
@@ -376,6 +405,7 @@ Il s'appuie sur ces projets libres, qui gardent leurs propres licences :
 | [Flask](https://flask.palletsprojects.com) | serveur de l'interface | BSD-3 |
 | [Pillow](https://python-pillow.org), [NumPy](https://numpy.org) | images et audio | HPND, BSD-3 |
 | [Archivo](https://github.com/Omnibus-Type/Archivo) | police de l'interface | SIL OFL 1.1 |
+| [Openverse](https://openverse.org), [Wikimedia Commons](https://commons.wikimedia.org) | recherche d'images libres | chaque image a sa licence, citée dans le crédit |
 
 Les photos des articles appartiennent à leurs auteurs ; les vidéos que tu publies sont sous ta responsabilité.
 Les voix et images générées par IA doivent être signalées comme telles sur les plateformes qui le demandent.

@@ -7,7 +7,6 @@ import urllib.parse
 import random
 import re
 import shutil
-import subprocess
 import time
 
 import numpy as np
@@ -42,6 +41,7 @@ DEFAULTS = {
     "min_slide": 3.0,              # durée mini d'un slide en mode lecture / sans texte
     "slide_tail": 0.6,
     "ai_images": False, "ai_image_model": None,
+    "cover": "mosaic",             # slide d'ouverture (« cover ») : mosaic | summary | first | ai | none
     "voice": None, "engine": None, "voice_mode": "per_video",
     "engines": ["elevenlabs", "melo", "piper"],
     "hashtags": ["#tech", "#IA"],
@@ -150,22 +150,43 @@ def _render(project, overrides, progress, log, holder):
 
     slides = [dict(s) for s in project["slides"]]
 
-    # ---------- 1. images IA (optionnel)
+    # ---------- 1. images IA (optionnel) et couverture
     warnings = []
-    wanted = [s for s in slides if not s["image"] and s["image_prompt"]] if opts["ai_images"] else []
-    if wanted and not ai_images.available():
-        warnings.append("Images IA : gemini-api introuvable, slides texte à la place")
-        wanted = []
+    cover_idx, cover_style = None, opts.get("cover") or "none"
+    if slides and slides[0].get("cover") and not slides[0]["image"] and cover_style != "none":
+        cover_idx = 0
+    topics = [(s["title"] or s["text"][:60], s["image"] if s["image"] and not proj.is_video(s["image"]) else None)
+              for s in slides[1:] if (s["title"] or s["text"]) and not s.get("outro")]
+    if topics and len(topics) > 2 and not topics[-1][1]:
+        topics = topics[:-1]  # le dernier slide sans image est la conclusion
+    wanted = [s for s in slides if not s["image"] and not s.get("cover") and ai_images.prompt_for(s)] \
+        if opts["ai_images"] else []
+    if cover_idx is not None and cover_style == "ai":
+        wanted.insert(0, slides[0])
     for i, s in enumerate(wanted):
+        prompt = ai_images.prompt_for(s) if not s.get("cover") else (s.get("image_prompt") or (
+            "Editorial news collage, no text, no letters, illustrating: " + "; ".join(t for t, _ in topics[:5])))
         try:
-            s["image"] = ai_images.generate(s["image_prompt"], "16:9", opts["ai_image_model"], log)
+            s["image"], _ = ai_images.generate(prompt, "16:9", opts["ai_image_model"], log)
         except ai_images.QuotaError as e:
-            warnings.append(f"Images IA : {e}. {len(wanted) - i} slide(s) en texte à la place")
-            break  # même refus pour toutes les suivantes
-        except (RuntimeError, OSError, subprocess.TimeoutExpired) as e:
+            warnings.append(f"Images IA : {e}. {len(wanted) - i} image(s) non générée(s)")
+            break  # même refus pour les suivantes
+        except (RuntimeError, OSError) as e:
             warnings.append(f"Image IA du slide « {s['title'] or s['text'][:30]} » impossible : {e}")
-    if opts["ai_images"] and not wanted and not warnings:
-        log("   ℹ️  Images IA : aucun slide sans image n'a de description d'image")
+    if cover_idx is not None:
+        if slides[0]["image"]:  # image IA réussie
+            cover_idx = None
+        elif cover_style == "first":
+            first = next((p for _, p in topics if p), None)
+            slides[0]["image"], cover_idx = first, None
+            if first:
+                slides[0]["image_credit"] = next((s.get("image_credit") for s in slides[1:] if s["image"] == first), None)
+        else:
+            cover_style = "mosaic" if cover_style == "ai" else cover_style  # image IA impossible
+            if cover_style == "mosaic" and sum(1 for _, p in topics if p) < 2:
+                cover_style = "summary"
+            slides[0]["_cover"] = cover_style
+            log(f"   🧩 Couverture : {'mosaïque des sujets' if cover_style == 'mosaic' else 'sommaire'}")
     for w in warnings:
         log(f"   ⚠️  {w}")
 
@@ -189,7 +210,7 @@ def _render(project, overrides, progress, log, holder):
     plan = []
     for i, s in enumerate(slides):
         text = spoken[i]
-        has_media = bool(s["image"])
+        has_media = bool(s["image"]) or bool(s.get("_cover"))
         res = results[i]
         if res:
             pcm, words = res
@@ -208,6 +229,8 @@ def _render(project, overrides, progress, log, holder):
         if style == "auto":
             style = "center" if (not voice_mode and len(text) <= 140 and not (not has_media and s["title"])) \
                 else "subtitle"
+        if style == "center" and s.get("_cover"):
+            style = "subtitle"  # la couverture reste visible : texte en bas
         if not text or (voice_mode and not opts["subtitles"]):
             style = None
         if style == "center" and not voice_mode:  # le texte centré reste affiché pendant tout le slide
@@ -277,6 +300,9 @@ def _render(project, overrides, progress, log, holder):
         base_p = 0.36 + 0.56 * fi / nf
         span_p = 0.56 / nf
         log(f"🎬 Format {fmt} ({W}x{H})")
+        if cover_idx is not None:  # couverture dessinée à la taille de ce format
+            plan[cover_idx]["slide"]["image"] = cards.cover(
+                os.path.join(tmp, f"{sfx}_cover.png"), W, H, cover_style, topics, theme, seed=seed)
         out_file = os.path.join(run_dir, f"video_{sfx}.mp4")
         if opts["renderer"] == "hyperframes":
             rep(base_p, f"{fmt} : rendu HyperFrames")
@@ -354,7 +380,7 @@ def _render(project, overrides, progress, log, holder):
 
     # ---------- 6. extras : miniatures, sous-titres .srt, description + chapitres
     rep(0.94, "Miniature, sous-titres, description")
-    first_img = next((p["slide"]["image"] for p in plan if p["slide"]["image"]
+    first_img = next((p["slide"]["image"] for p in plan if p["slide"]["image"] and not p["slide"].get("_cover")
                       and not proj.is_video(p["slide"]["image"])), None)
     head_title = opts["title"]
     thumbs = {}
@@ -421,7 +447,7 @@ def _render(project, overrides, progress, log, holder):
         "srt": rel(srt), "description": rel(desc_file), "render_time": round(time.time() - t0),
         "options": {k: opts[k] for k in ("mode", "formats", "theme", "karaoke", "transitions", "music",
                                          "progress_bar", "intro", "outro", "resolution", "text_style", "renderer",
-                                         "lang", "voice_mode")},
+                                         "lang", "voice_mode", "cover")},
         "youtube_title": project.get("youtube_title") or head_title, "lang": opts["lang"],
     }
     if opts["ai_images"]:

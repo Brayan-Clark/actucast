@@ -166,3 +166,97 @@ def thumbnail(path, W, H, title, subtitle, theme, image=None, seed=None):
                fill=theme.accent + (255,), stroke_width=2, stroke_fill=(0, 0, 0, 255))
     img.convert("RGB").save(path)
     return path
+
+
+# ---------------------------------------------------------------- couverture du slide d'ouverture
+
+def _tile(img_path, w, h, radius):
+    try:
+        im = ImageOps.fit(Image.open(img_path).convert("RGB"), (w, h), Image.LANCZOS, centering=(0.5, 0.4))
+    except OSError:
+        return None
+    mask = Image.new("L", (w, h), 0)
+    ImageDraw.Draw(mask).rounded_rectangle([0, 0, w - 1, h - 1], radius, fill=255)
+    out = Image.new("RGBA", (w, h))
+    out.paste(im, (0, 0), mask)
+    return out
+
+
+def _badge(d, x, y, n, size, theme):
+    d.ellipse([x, y, x + size, y + size], fill=theme.accent + (255,))
+    lum = sum(c * k for c, k in zip(theme.accent, (0.299, 0.587, 0.114)))
+    d.text((x + size / 2, y + size / 2 + 1), str(n), font=font(theme.font, int(size * 0.58)),
+           fill=(15, 15, 20, 255) if lum > 140 else (255, 255, 255, 255), anchor="mm")
+
+
+def cover(path, W, H, style, topics, theme, seed=None, date_txt=""):
+    """Slide d'ouverture : « mosaic » = vignettes numérotées des sujets, « summary » = sommaire (liste numérotée).
+    topics : [(titre, image ou None)]. Une zone libre est gardée en bas pour le bandeau et les sous-titres."""
+    s = min(W, H) / 720
+    img = background(W, H, theme, random.Random(seed)).convert("RGBA")
+    d = ImageDraw.Draw(img)
+    portrait = H > W
+    top, bottom = int(H * (0.13 if portrait else 0.15)), int(H * (0.74 if portrait else 0.78))  # bandeau en haut, sous-titres en bas
+    m = int(W * 0.05)
+    with_img = [(t, p) for t, p in topics if p and os.path.exists(p)]
+    if style == "mosaic" and len(with_img) >= 2:
+        items = with_img[:4]
+        n = len(items)
+        cols = (2 if n == 4 else 1) if portrait else (2 if n == 4 else n) if W > H else 2
+        rows = -(-n // cols)
+        gap = int(18 * s)
+        tw = (W - 2 * m - gap * (cols - 1)) // cols
+        th = (bottom - top - gap * (rows - 1)) // rows
+        for i, (title, p) in enumerate(items):
+            r, c = divmod(i, cols)
+            tw2 = W - 2 * m if (n == 3 and cols == 2 and i == 2) else tw  # carré : la 3e prend toute la largeur
+            x, y = m + c * (tw + gap), top + r * (th + gap)
+            tile = _tile(p, tw2, th, int(16 * s))
+            if not tile:
+                continue
+            shade = Image.new("RGBA", (tw2, th))
+            sd = ImageDraw.Draw(shade)
+            for yy in range(th):  # assombrit le bas de la vignette pour lire le titre
+                k = max(0.0, (yy / th - 0.45) / 0.55)
+                sd.line([(0, yy), (tw2, yy)], fill=(0, 0, 0, int(200 * k)))
+            mask = tile.split()[3]
+            tile = Image.composite(Image.alpha_composite(tile, shade), tile, mask)
+            img.alpha_composite(tile, (x, y))
+            d = ImageDraw.Draw(img)
+            bs = int(46 * s)
+            _badge(d, x + int(14 * s), y + int(14 * s), i + 1, bs, theme)
+            pad = int(16 * s)
+            f, lines, size = fit_text(d, title, theme.font, tw2 - 2 * pad, th * 0.34, int(34 * s), min_size=14,
+                                      max_lines=2)
+            lh = int(size * 1.15)
+            for j, line in enumerate(lines):
+                d.text((x + pad, y + th - pad - lh * (len(lines) - j)), line, font=f, fill=(255, 255, 255, 255))
+    else:  # sommaire : numéro + titre (+ petite vignette si le sujet a une image)
+        items = topics[:5]
+        n = max(1, len(items))
+        if date_txt:
+            d.text((m, top), date_txt, font=font(theme.font, int((40 if portrait else 30) * s), bold=False),
+                   fill=theme.accent + (255,))
+            top += int(60 * s)
+        row_h = min(int((210 if portrait else 130) * s), (bottom - top) // n)
+        thumb = int(row_h * 0.82)
+        y = top + ((bottom - top) - row_h * n) // 2
+        for i, (title, p) in enumerate(items):
+            x = m
+            tile = _tile(p, int(thumb * 1.5), thumb, int(10 * s)) if p and os.path.exists(p) and not portrait else None
+            bs = int(row_h * 0.5)
+            _badge(d, x, y + (row_h - bs) // 2, i + 1, bs, theme)
+            x += bs + int(22 * s)
+            if tile:
+                img.alpha_composite(tile, (x, y + (row_h - thumb) // 2))
+                d = ImageDraw.Draw(img)
+                x += tile.width + int(22 * s)
+            f, lines, size = fit_text(d, title, theme.font, W - x - m, row_h * 0.9, int((58 if portrait else 44) * s),
+                                      min_size=16, max_lines=3 if portrait else 2)
+            lh = int(size * 1.15)
+            ty = y + (row_h - lh * len(lines)) // 2
+            for j, line in enumerate(lines):
+                d.text((x, ty + j * lh), line, font=f, fill=hex_rgb(theme.card_text) + (255,))
+            y += row_h
+    img.convert("RGB").save(path)
+    return path

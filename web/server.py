@@ -13,7 +13,7 @@ import webbrowser
 
 from flask import Flask, abort, jsonify, request, send_file, send_from_directory
 
-from videoauto import (ai_images, history, hyper, llm, news, paths, project as proj, publish, render, social, storage,
+from videoauto import (ai_images, history, image_search, hyper, llm, news, paths, project as proj, publish, render, social, storage,
                        theme, tts, voices)
 from videoauto.audio import write_wav
 from videoauto.media import TRANSITIONS
@@ -132,7 +132,7 @@ def slides_to_ui(slides):
         out.append({"text": s.get("text", ""), "title": s.get("title", ""), "duration": s.get("duration"),
                     "image_prompt": s.get("image_prompt", ""), "media": media, "highlight": s.get("highlight", ""),
                     "voice": s.get("voice") or "", "image_credit": s.get("image_credit"),
-                    "sources": s.get("sources") or []})
+                    "sources": s.get("sources") or [], "cover": bool(s.get("cover"))})
     return out
 
 
@@ -178,7 +178,7 @@ def meta():
     defaults = {**render.DEFAULTS, **{k: v for k, v in cfg.items() if not k.startswith("_")}}
     return jsonify({
         "defaults": defaults, "themes": themes, "transitions": TRANSITIONS, "voices": voices.catalog(engines),
-        "ai_images": ai_images.available(), "logo": os.path.exists(os.path.join(ASSETS_DIR, "logo.png")),
+        "ai_images": ai_images.available(cfg), "image_gen": ai_images.status(cfg), "logo": os.path.exists(os.path.join(ASSETS_DIR, "logo.png")),
         "elevenlabs_key": bool(engines["elevenlabs"].key),
         "hyperframes": dict(zip(("ok", "reason"), hyper.available())),
         "writers": llm.status(cfg),
@@ -223,6 +223,70 @@ def import_project():
     return jsonify(project_ui(p, missing=[os.path.relpath(m, ROOT) for m in missing]))
 
 
+# ---------------------------------------------------------------- images d'un slide
+
+@app.post("/api/images/search")
+def api_images_search():
+    d = request.get_json(force=True) or {}
+    q = (d.get("query") or "").strip()
+    keyword_by = None
+    if d.get("ai"):
+        try:
+            q, keyword_by = image_search.ai_keywords(d.get("slide") or {}, log=lambda m: None)
+        except llm.LLMError as e:
+            return jsonify({"error": f"Aucune IA n'a répondu : {e}"}), 502
+    elif not q:
+        q = image_search.keywords(d.get("slide") or {})
+    results, q, errors = image_search.search(q, d.get("sources") or [])
+    return jsonify({"query": q, "results": results, "errors": errors, "keywords_by": keyword_by})
+
+
+@app.post("/api/images/pick")
+def api_images_pick():
+    """Télécharge l'image choisie dans les envois et renvoie le média + le crédit."""
+    r = request.get_json(force=True) or {}
+    if not str(r.get("url", "")).startswith(("http://", "https://")):
+        return jsonify({"error": "adresse invalide"}), 400
+    path = news.download_image(r["url"], os.path.join(CACHE_DIR, "picked"), min_width=300)
+    if not path:
+        return jsonify({"error": "Image illisible ou trop petite, choisis-en une autre"}), 400
+    return jsonify({"media": store_upload(path, name=os.path.basename(path)), "credit": image_search.credit(r)})
+
+
+@app.post("/api/images/generate")
+def api_images_generate():
+    d = request.get_json(force=True) or {}
+    prompt = (d.get("prompt") or "").strip() or ai_images.prompt_for(d.get("slide") or {})
+    if not prompt:
+        return jsonify({"error": "Écris une description de l'image, ou un titre au slide"}), 400
+    logs = []
+    try:
+        path, who = ai_images.generate(prompt, d.get("aspect") or "16:9", provider=d.get("provider") or None,
+                                       seed=d.get("seed"), fresh=bool(d.get("seed")), log=logs.append)
+    except ai_images.QuotaError as e:
+        return jsonify({"error": str(e)}), 502
+    label = ai_images.PROVIDERS[who]["label"].split(" (")[0]
+    return jsonify({"media": store_upload(path, name=os.path.basename(path)), "credit": f"image générée par IA ({label})",
+                    "prompt": prompt, "provider": who})
+
+
+@app.post("/api/images/config")
+def api_images_config():
+    """Ordre, activation et modèles des fournisseurs d'images ; clés (vide = effacer)."""
+    d = request.get_json(force=True) or {}
+    cfg = proj.load_config()
+    if "providers" in d:
+        order = [w["name"] for w in d["providers"] if w.get("name") in ai_images.PROVIDERS]
+        cfg["image_gen"] = {"order": order, "off": [w["name"] for w in d["providers"] if not w.get("enabled")],
+                            "models": {w["name"]: w["model"] for w in d["providers"] if w.get("model")}}
+        save_config(cfg)
+    keys = {k: (v or "").strip() for k, v in (d.get("keys") or {}).items()
+            if k in {p["key_env"] for p in ai_images.PROVIDERS.values() if p["key_env"]}}
+    if keys:
+        set_env(keys)
+    return jsonify({"providers": ai_images.status(cfg)})
+
+
 @app.get("/api/project-script")
 def project_script():
     """Charge le script.json du dossier du projet (celui de ta tâche de 8h)."""
@@ -241,7 +305,7 @@ def build_project(data):
                        "duration": float(s["duration"]) if s.get("duration") not in (None, "", 0) else None,
                        "highlight": (s.get("highlight") or "").strip(), "voice": (s.get("voice") or "").strip() or None,
                        "image_credit": s.get("image_credit") if media_path else None,
-                       "sources": s.get("sources") or []})
+                       "sources": s.get("sources") or [], "cover": bool(s.get("cover")) and not media_path})
     if not slides:
         raise ValueError("Ajoute au moins un slide")
     tags = data.get("hashtags") or []

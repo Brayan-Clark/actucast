@@ -402,7 +402,7 @@ def build_project(workdir, *, W, H, FPS, total, parts, starts, plan, opts, theme
                 media_cache[path] = prepare_image(path, assets, key, W, H)
         return media_cache[path]
 
-    first_img = next((p["slide"]["image"] for p in plan if p["slide"].get("image")
+    first_img = next((p["slide"]["image"] for p in plan if p["slide"].get("image") and not p["slide"].get("_cover")
                       and not is_video(p["slide"]["image"])), None)
     for k, (kind, n, idx) in enumerate(parts):
         t0 = starts[k]
