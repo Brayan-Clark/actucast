@@ -15,9 +15,11 @@ import urllib.request
 import warnings
 import wave
 from collections import namedtuple
+from pathlib import Path
 
 import numpy as np
 
+from . import voice_sources, voice_store
 from .paths import CACHE_DIR, ROOT, voices_dir
 
 SR = 44100
@@ -138,14 +140,21 @@ class PiperEngine:
     def __init__(self):
         self.models = {}
 
+    @staticmethod
+    def path(voice):
+        if voice.get("community"):
+            return str(voice_sources.ROOT / voice["model"] / "voice.onnx")
+        return os.path.join(voices_dir(), voice.get("model", "") + ".onnx")
+
     def voice_ok(self, voice):
-        return os.path.exists(os.path.join(voices_dir(), voice.get("model", "") + ".onnx"))
+        base = self.path(voice)
+        return all(os.path.isfile(f) and not os.path.islink(f) for f in (base, base + ".json"))
 
     def available(self):
         return True, ""
 
     def _model(self, voice):
-        path = os.path.join(voices_dir(), voice["model"] + ".onnx")
+        path = self.path(voice)
         if path not in self.models:
             warnings.filterwarnings("ignore", category=DeprecationWarning)
             from piper import PiperVoice
@@ -165,6 +174,133 @@ class PiperEngine:
 
     def close(self):
         pass
+
+
+class MmsEngine:
+    name = "mms"
+    label = "MMS-TTS (usage non commercial)"
+
+    def __init__(self):
+        self.loaded = None
+
+    def available(self):
+        if any(m["engine"] == self.name for m in voice_sources.installed()):
+            return True, ""
+        return False, "À télécharger dans Réglages → Voix"
+
+    def voice_ok(self, voice):
+        return (voice_sources.ROOT / voice["model"] / "voice.onnx").is_file()
+
+    def say(self, voice, text):
+        import onnxruntime as ort
+        import unicodedata
+        key = voice["model"]
+        if self.loaded != key:
+            folder = voice_sources.ROOT / key
+            self.vocab = json.loads((folder / "vocab.json").read_text(encoding="utf-8"))
+            self.blank = self.vocab[json.loads((folder / "tokenizer_config.json").read_text())["pad_token"]]
+            options = ort.SessionOptions()
+            options.intra_op_num_threads = 2
+            self.session = ort.InferenceSession(str(folder / "voice.onnx"), sess_options=options,
+                                                providers=["CPUExecutionProvider"])
+            self.loaded = key
+        if len(text) > 200:
+            pos = text.rfind(" ", 50, 200)
+            pos = pos if pos > 0 else 200
+            return np.concatenate([self.say(voice, text[:pos]), self.say(voice, text[pos:].strip())])
+        ids = [self.blank]
+        for c in unicodedata.normalize("NFC", text.lower().replace("’", "'")):
+            if c in self.vocab:
+                ids.extend((self.vocab[c], self.blank))
+        if len(ids) < 3:
+            raise EngineError("Aucun caractère reconnu par cette voix MMS")
+        tokens = np.array([ids], dtype=np.int64)
+        inputs = {"input_ids": tokens}
+        if len(self.session.get_inputs()) == 2:
+            inputs["attention_mask"] = np.ones_like(tokens)
+        wave = self.session.run(None, inputs)[0].reshape(-1)
+        if not wave.size or not np.isfinite(wave).all():
+            raise EngineError("Audio MMS invalide")
+        return resample(wave, 16000)
+
+    def synth(self, voice, text):
+        return sentence_by_sentence(lambda s: self.say(voice, s), text)
+
+    def close(self):
+        self.session = self.loaded = None
+
+
+class MgVocaEngine:
+    name = "mgvoca"
+    label = "MG-Voca (malagasy, local)"
+
+    def __init__(self):
+        self.session = None
+        self.config = None
+
+    def available(self):
+        if voice_store.state(voice_store.MG) != "installed" and not any(m["engine"] == self.name for m in voice_sources.installed()):
+            return False, "À télécharger dans Réglages → Voix"
+        return True, ""
+
+    def voice_ok(self, voice):
+        return self.available()[0] and voice.get("speaker") in (0, 1)
+
+    def _load(self, voice):
+        import onnxruntime as ort
+        from .vendor.mgvoca import mg_text
+
+        folder, _, names = voice_store.location(voice_store.MG)
+        if voice.get("community"):
+            folder, names = voice_sources.ROOT / voice["model"], voice_sources.local_names(self.name)
+        self.config = json.loads((folder / names[1]).read_text(encoding="utf-8"))
+        if self.config["frontend_fingerprint"] != mg_text.frontend_fingerprint():
+            raise EngineError("Configuration MG-Voca incompatible. Réinstalle le modèle.")
+        options = ort.SessionOptions()
+        options.intra_op_num_threads = 2
+        self.session = ort.InferenceSession(str(folder / names[0]), sess_options=options,
+                                            providers=["CPUExecutionProvider"])
+
+    def say(self, voice, sentence):
+        from .vendor.mgvoca import mg_text
+
+        if self.session is None or self.loaded != voice["model"]:
+            self._load(voice)
+            self.loaded = voice["model"]
+        text = sentence.rstrip()
+        if not text.endswith((".", "!", "?", "…")):
+            text += "."
+        try:
+            tokens = mg_text.phonemize(text)
+        except mg_text.NothingToPronounce:
+            return np.zeros(0, np.float32)
+        # Les dates et les montants sont développés en lettres avant le contrôle de taille.
+        if len(tokens) > min(350, self.config["max_tokens"]):
+            mid = len(sentence) // 2
+            cuts = [i for i, c in enumerate(sentence) if c.isspace() and i and i < len(sentence) - 1]
+            cut = min(cuts, key=lambda pos: abs(pos - mid), default=mid)
+            if not cut:
+                raise EngineError("Texte trop long pour MG-Voca")
+            return np.concatenate([self.say(voice, sentence[:cut].strip()), self.say(voice, sentence[cut:].strip())])
+        inputs = {"tokens": np.array([tokens.ids], np.int64), "stress": np.array([tokens.stress], np.int64),
+                  "voice": np.array([voice["speaker"]], np.int64), "speed": np.array([1.0], np.float32),
+                  "pitch_shift": np.array([0.0], np.float32), "pitch_range": np.array([1.0], np.float32)}
+        pcm = self.session.run(["audio"], inputs)[0].reshape(-1)
+        if not pcm.size or not np.isfinite(pcm).all():
+            raise EngineError("Audio MG-Voca invalide")
+        # Les voix MG-Voca ajoutent parfois près d'une seconde de silence à chaque extrémité.
+        active = np.flatnonzero(np.abs(pcm) > .006)
+        margin = int(.1 * self.config["sample_rate"])
+        if active.size:
+            pcm = pcm[max(0, active[0] - margin):active[-1] + margin + 1]
+        pcm = pcm / max(1.0, float(np.abs(pcm).max()) / .99)
+        return resample(pcm, self.config["sample_rate"])
+
+    def synth(self, voice, text):
+        return sentence_by_sentence(lambda s: self.say(voice, s), text)
+
+    def close(self):
+        self.session = None
 
 
 # ---------------------------------------------------------------- MeloTTS
@@ -229,7 +365,7 @@ class MeloEngine:
 
 def load_dotenv(path=os.path.join(ROOT, ".env")):
     if os.path.exists(path):
-        for line in open(path, encoding="utf-8"):
+        for line in Path(path).read_text(encoding="utf-8").splitlines():
             line = line.strip()
             if line and not line.startswith("#") and "=" in line:
                 k, v = line.split("=", 1)
@@ -321,4 +457,6 @@ def make_engines(cfg, tmp_dir):
         "elevenlabs": ElevenLabsEngine(cfg.get("elevenlabs", {})),
         "melo": MeloEngine(tmp_dir),
         "piper": PiperEngine(),
+        "mgvoca": MgVocaEngine(),
+        "mms": MmsEngine(),
     }

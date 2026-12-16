@@ -2,26 +2,35 @@
 import json
 import os
 import shutil
+import threading
 
 from .paths import HISTORY_FILE, OUTPUT_DIR
+
+
+_lock = threading.Lock()
 
 
 def load():
     if not os.path.exists(HISTORY_FILE):
         return []
     try:
-        return json.load(open(HISTORY_FILE, encoding="utf-8"))
+        with open(HISTORY_FILE, encoding="utf-8") as file:
+            return json.load(file)
     except json.JSONDecodeError:
         return []
 
 
-def add(entry):
-    items = load()
-    items.insert(0, entry)
+def _save(items):
     os.makedirs(OUTPUT_DIR, exist_ok=True)
     tmp = HISTORY_FILE + ".tmp"
-    json.dump(items, open(tmp, "w", encoding="utf-8"), ensure_ascii=False, indent=2)
+    with open(tmp, "w", encoding="utf-8") as file:
+        json.dump(items, file, ensure_ascii=False, indent=2)
     os.replace(tmp, HISTORY_FILE)
+
+
+def add(entry):
+    with _lock:
+        _save([entry, *load()])
 
 
 def find(run_id):
@@ -32,13 +41,13 @@ def find(run_id):
 
 
 def remove(run_id):
-    items = load()
-    entry = next((e for e in items if e["id"] == run_id), None)
-    if entry:
-        shutil.rmtree(os.path.join(OUTPUT_DIR, entry["id"]), ignore_errors=True)
-        json.dump([e for e in items if e["id"] != run_id], open(HISTORY_FILE, "w", encoding="utf-8"),
-                  ensure_ascii=False, indent=2)
-    return entry is not None
+    with _lock:
+        items = load()
+        if not any(e["id"] == run_id for e in items):
+            return False
+        _save([e for e in items if e["id"] != run_id])
+        shutil.rmtree(os.path.join(OUTPUT_DIR, run_id), ignore_errors=True)
+        return True
 
 
 def snapshot(project, run_dir):
@@ -58,15 +67,15 @@ def snapshot(project, run_dir):
     data = {k: project.get(k) for k in ("title", "hashtags", "description", "name", "youtube_title", "hook",
                                         "sources", "lang", "topic", "generated") if project.get(k) is not None}
     data["slides"], data["options"] = slides, project.get("options", {})
-    json.dump(data, open(os.path.join(src, "project.json"), "w", encoding="utf-8"), ensure_ascii=False, indent=2)
+    with open(os.path.join(src, "project.json"), "w", encoding="utf-8") as file:
+        json.dump(data, file, ensure_ascii=False, indent=2)
     return os.path.join(src, "project.json")
 
 
 def update(run_id, **fields):
-    items = load()
-    for e in items:
-        if e["id"] == run_id:
-            e.update(fields)
-    tmp = HISTORY_FILE + ".tmp"
-    json.dump(items, open(tmp, "w", encoding="utf-8"), ensure_ascii=False, indent=2)
-    os.replace(tmp, HISTORY_FILE)
+    with _lock:
+        items = load()
+        for e in items:
+            if e["id"] == run_id:
+                e.update(fields)
+        _save(items)

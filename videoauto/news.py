@@ -454,7 +454,7 @@ SCRIPT_SCHEMA = {
     "required": ["youtube_title", "hook", "slides", "hashtags"],
 }
 
-LANG_NAMES = {"fr": "français", "en": "anglais", "es": "espagnol", "de": "allemand", "it": "italien", "pt": "portugais"}
+LANG_NAMES = {"fr": "français", "en": "anglais", "es": "espagnol", "de": "allemand", "it": "italien", "pt": "portugais", "mg": "malgache"}
 
 
 def build_prompt(topic, stories, web_notes, n_stories, lang, emotions, date_txt):
@@ -638,6 +638,7 @@ def build(topic_key=None, *, subject=None, hours=48, stories=None, lang="fr", im
 TRANSLATE_SCHEMA = {
     "type": "object",
     "properties": {
+        "hashtags": {"type": "array", "items": {"type": "string"}},
         "title": {"type": "string"}, "youtube_title": {"type": "string"}, "hook": {"type": "string"},
         "description": {"type": "string"}, "outro_title": {"type": "string"}, "outro_subtitle": {"type": "string"},
         "slides": {"type": "array", "items": {"type": "object", "properties": {
@@ -651,20 +652,32 @@ TRANSLATE_SCHEMA = {
 def translate_project(project, lang, outro=("À demain !", "Abonne-toi pour ne rien rater"), writers=None, models=None,
                       log=print):
     """Traduit textes, titres et accroche (les balises [émotion] sont gardées telles quelles)."""
-    src = {"title": project.get("title", ""), "youtube_title": project.get("youtube_title", ""),
+    src = {"hashtags": project.get("hashtags") or [], "title": project.get("title", ""), "youtube_title": project.get("youtube_title", ""),
            "hook": project.get("hook", ""), "description": project.get("description", ""),
            "outro_title": outro[0], "outro_subtitle": outro[1],
            "slides": [{"title": s.get("title", ""), "text": s.get("text", ""), "highlight": s.get("highlight", "")}
                       for s in project["slides"]]}
-    log(f"🌍 Traduction en {LANG_NAMES.get(lang, lang)} (Gemini)")
+    log(f"🌍 Traduction en {LANG_NAMES.get(lang, lang)}")
     prompt = (f"Traduis ce script de vidéo en {LANG_NAMES.get(lang, lang)}, naturellement, comme un créateur natif. "
               "Garde exactement le même nombre de slides et les balises entre crochets comme [excited] en anglais. "
               "La narration est lue par une synthèse vocale : nombres et sigles en toutes lettres. "
-              "Les champs vides restent vides.\n\n" + json.dumps(src, ensure_ascii=False, indent=1))
+              "Adapte aussi les hashtags au public cible, en gardant le #. Les champs vides restent vides.\n\n" + json.dumps(src, ensure_ascii=False, indent=1))
     out, _ = llm.call_json(prompt, TRANSLATE_SCHEMA, writers=writers, models=models, log=log)
-    if len(out.get("slides", [])) != len(project["slides"]):
+    if not isinstance(out, dict) or not isinstance(out.get("slides"), list) or len(out["slides"]) != len(project["slides"]):
         raise llm.LLMError("la traduction n'a pas le même nombre de slides")
+    def check_fields(original, translated, fields):
+        for key in fields:
+            value = translated.get(key, "") if isinstance(translated, dict) else None
+            if not isinstance(value, str) or (original.get(key) and not value.strip()):
+                raise llm.LLMError(f"Traduction incomplète ({lang}, champ {key})")
+
+    check_fields(src, out, ["title", "hook", "youtube_title", "description", "outro_title", "outro_subtitle"])
+    for old, new in zip(src["slides"], out["slides"]):
+        check_fields(old, new, ["title", "text", "highlight"])
     p = dict(project)
+    tags = out.get("hashtags")
+    if isinstance(tags, list) and tags and all(isinstance(t, str) for t in tags):
+        p["hashtags"] = ["#" + t.strip().lstrip("#") for t in tags if t.strip()]
     for k in ("title", "youtube_title", "hook", "description"):
         if out.get(k):
             p[k] = out[k]

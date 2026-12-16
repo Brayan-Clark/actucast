@@ -57,7 +57,8 @@ class Theme:
         if not os.path.exists(path):
             raise ValueError(f"Thème inconnu : {name} (disponibles : {', '.join(list_themes())})")
         self.key = name
-        self.data = json.load(open(path, encoding="utf-8"))
+        with open(path, encoding="utf-8") as file:
+            self.data = json.load(file)
         top, bottom, accent = rnd.choice(self.data["palettes"])
         self.top, self.bottom, self.accent = hex_rgb(top), hex_rgb(bottom), hex_rgb(accent)
         self.accent_hex = accent

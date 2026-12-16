@@ -364,10 +364,11 @@ function applyImport(data, replace = true) {
   state.slides = replace ? slides : state.slides.concat(slides);
   if (data.title) state.title = data.title;
   if (data.hashtags?.length) state.hashtags = data.hashtags.join(" ");
-  if (replace) Object.assign(state, { hook: "", youtube_title: "", sources: [], lang: "" });
-  for (const k of ["hook", "youtube_title", "lang"]) if (data[k]) state[k] = data[k];
+  if (replace) Object.assign(state, { description: "", hook: "", youtube_title: "", sources: [], lang: "" });
+  for (const k of ["hook", "youtube_title", "lang", "description"]) if (data[k]) state[k] = data[k];
   if (data.sources?.length) state.sources = data.sources;
   syncHeader();
+  syncLanguages();
   saveDraft();
   renderSlides();
   let msg = `✓ ${slides.length} slides importés`;
@@ -408,8 +409,9 @@ $("#btn-paste").addEventListener("click", () => {
 $("#btn-clear").addEventListener("click", async () => {
   if (!state.slides.length || !(await confirmBox("Vider tous les slides ?", "Vider"))) return;
   state.slides = [];
-  Object.assign(state, { title: "", hook: "", youtube_title: "", sources: [], lang: "" });
+  Object.assign(state, { title: "", description: "", hook: "", youtube_title: "", sources: [], lang: "" });
   syncHeader();
+  syncLanguages();
   saveDraft();
   renderSlides();
 });
@@ -432,7 +434,156 @@ $("#video-hook").addEventListener("input", (e) => { state.hook = e.target.value;
 $("#video-yt-title").addEventListener("input", (e) => { state.youtube_title = e.target.value; saveDraft(); });
 $("#hashtags").addEventListener("input", (e) => { state.hashtags = e.target.value; saveDraft(); });
 
+const LANGS = {fr: "Français", en: "Anglais", es: "Espagnol", de: "Allemand", it: "Italien", pt: "Portugais", mg: "Malgache"};
+function compatibleVoices(code) {
+  return META.voices.filter(g => g.available).flatMap(g => g.voices)
+    .filter(v => v.ready && v.enabled && (v.lang === code || (v.lang === "multi" && ["fr","en","es","de","pt","it"].includes(code))));
+}
+function voiceChoices(available) {
+  const automatic = available.some(v => !v.manual);
+  const hint = automatic ? "Automatique" : available.length ? "Choisis une voix" : "Aucune voix disponible";
+  return `<option value="">${hint}</option>` + available.map(v =>
+    `<option value="${esc(v.name)}">${esc(v.name)}${v.restricted ? " · non commercial" : v.manual ? " · choix manuel" : ""}</option>`).join("");
+}
+function languageList(codes) {
+  return codes.map(code => `<option value="${esc(code)}">${esc(LANGS[code] || code)}</option>`).join("");
+}
+
+function languageOptions(root, source, opts, history = false) {
+  const main = opts.translate || source;
+  const codes = Object.keys(LANGS).filter(code => code !== main);
+  const extra = codes.filter(code => opts.languages?.includes(code));
+  const mode = opts.language_mode || "separate";
+  const read = opts.mode === "read";
+  root.innerHTML = `<div class="field"><label>Langues supplémentaires</label>
+    <div class="chips">${codes.map(code => `<button type="button" data-lang="${code}" aria-pressed="${extra.includes(code)}" class="${extra.includes(code) ? "active" : ""}">${LANGS[code]}</button>`).join("")}</div></div>
+    <div class="field ${extra.length ? "" : "hidden"}"><label>Sortie</label>
+      <select aria-label="Sortie multilingue">
+        <option value="separate">Une vidéo par langue</option>
+        ${read ? "" : '<option value="audio">Un MP4 · voix et sous-titres</option>'}
+        <option value="subtitles">Un MP4 · sous-titres multilingues</option>
+      </select></div>
+    <div class="voice-alerts"></div><div class="track-voices"></div><p class="hint"></p>`;
+  const select = $("select", root);
+  select.value = read && mode === "audio" ? "subtitles" : mode;
+  function refresh() {
+    const langs = $$("[data-lang].active", root).map(b => b.dataset.lang);
+    opts.languages = langs;
+    opts.language_mode = select.value;
+    select.parentElement.classList.toggle("hidden", !langs.length);
+    const multi = langs.length && select.value !== "separate";
+    const count = (multi ? 1 : langs.length + 1) * opts.formats.length;
+    const voices = $(".track-voices", root);
+    const spoken = read ? [] : [main, ...(select.value === "subtitles" ? [] : langs)];
+    if (!history) $("#voice-field").classList.toggle("hidden", !spoken.includes(source));
+    const previous = opts.language_voices || {};
+    opts.language_voices = {};
+    voices.replaceChildren();
+    const alerts = $(".voice-alerts", root);
+    alerts.replaceChildren();
+    for (const code of spoken) {
+      const available = compatibleVoices(code);
+      if (!available.some(v => !v.manual)) {
+        const btn = document.createElement("button");
+        btn.className = "btn tiny ghost voice-needed";
+        btn.textContent = available.length ? `${langLabel(code)} · choix manuel · Catalogue` : `${langLabel(code)} · Installer une voix →`;
+        btn.onclick = () => openVoiceLibrary(code);
+        alerts.append(btn);
+      }
+      if (code === source && !history) continue;
+      const label = document.createElement("label");
+      label.className = "field";
+      label.innerHTML = `Voix · ${esc(langLabel(code))}<select>${voiceChoices(available)}</select>`;
+      const choice = $("select", label);
+      if (available.some(v => v.name === previous[code])) {
+        opts.language_voices[code] = previous[code];
+        choice.value = previous[code];
+      }
+      choice.onchange = () => {
+        if (choice.value) opts.language_voices[code] = choice.value;
+        else delete opts.language_voices[code];
+        if (!history) saveDraft();
+      };
+      voices.append(label);
+    }
+    const note = multi ? "FFmpeg, titres et textes en sous-titres sélectionnables. Les images restent identiques." :
+      history ? "Chaque version conserve ses propres textes et son rythme." : "L’aperçu utilise la langue principale.";
+    $(".hint", root).textContent = langs.length || history || source !== main
+      ? `${count} fichier${count > 1 ? "s" : ""} MP4. ${note} La traduction et les voix peuvent consommer des crédits.` : "";
+  }
+  root.onclick = e => {
+    const btn = e.target.closest("[data-lang]");
+    if (!btn) return;
+    btn.setAttribute("aria-pressed", btn.classList.toggle("active"));
+    refresh();
+    if (!history) saveDraft();
+  };
+  select.onchange = () => { refresh(); if (!history) saveDraft(); };
+  refresh();
+}
+
+$("#script-lang").onchange = e => {
+  state.lang = e.target.value;
+  state.options.voice = "";
+  syncSettings();
+  saveDraft();
+};
+
+function syncLanguages() {
+  const source = state.lang || "fr";
+  $("#script-lang").innerHTML = languageList(Object.keys(LANGS));
+  $("#script-lang").value = source;
+  $("#translate").innerHTML = `<option value="">Langue du script · ${esc(LANGS[source] || source)}</option>` + languageList(Object.keys(LANGS));
+  $("#translate").value = state.options.translate || "";
+  languageOptions($("#language-options"), source, state.options);
+}
+
+function translateEntry(entry) {
+  const source = entry.lang || "fr";
+  const options = {formats: Object.keys(entry.videos), mode: entry.mode, languages: [], language_mode: "separate"};
+  const body = modal(`<h3>Traduire « ${esc(entry.title)} »</h3>
+    <p class="muted small">Original en ${esc(LANGS[source] || source)} conservé. Tu peux choisir une voix par langue.</p>
+    <div class="field"><label for="target-lang">Langue principale du nouvel export</label>
+      <select id="target-lang">${languageList(Object.keys(LANGS))}</select></div>
+    <div class="field"><label>Formats</label><div class="chips" id="target-formats">
+      ${["16:9","9:16","1:1"].map(f => `<button data-f="${f}" class="${options.formats.includes(f) ? "active" : ""}">${f}</button>`).join("")}</div></div>
+    <div id="targets"></div>
+    <button class="btn primary" id="translate-go">Générer les versions</button>`);
+  const main = $("#target-lang", body);
+  main.value = source;
+  const refresh = () => {
+    options.translate = main.value;
+    languageOptions($("#targets", body), source, options, true);
+  };
+  main.onchange = refresh;
+  $("#target-formats", body).onclick = e => {
+    if (!e.target.dataset.f) return;
+    e.target.classList.toggle("active");
+    options.formats = $$("#target-formats .active", body).map(b => b.dataset.f);
+    refresh();
+  };
+  refresh();
+  $("#translate-go", body).onclick = async e => {
+    if (!options.formats.length) return toast("Choisis un format", true);
+    const missing = entry.engine && missingVoice(source, options);
+    if (missing) return toast(`Choisis une voix en ${langLabel(missing)} ou utilise les sous-titres seuls.`,true);
+    if (main.value === source && !options.languages.length) return toast("Choisis une autre langue", true);
+    const btn = e.currentTarget;
+    btn.disabled = true;
+    try {
+      const {job} = await postJSON(`/api/redo/${entry.id}`, options);
+      closeModal();
+      startJob(job);
+    } catch (err) { btn.disabled = false; toast(err.message, true); }
+  };
+}
+
 function buildSettings() {
+  for (const group of META.voices) {
+    for (const v of group.voices) {
+      if (v.lang !== "multi" && v.ready && /^[a-z]{2}$/.test(v.lang)) LANGS[v.lang] = langLabel(v.lang);
+    }
+  }
   const d = META.defaults;
   const o = state.options;
   for (const k of ["mode", "theme", "transitions", "text_style", "resolution", "music_volume", "renderer", "voice_mode", "cover", ...BOOL_OPTS]) if (o[k] === undefined) o[k] = d[k];
@@ -444,15 +595,6 @@ function buildSettings() {
   $("#transitions").innerHTML = `<option value="random">Aléatoires</option><option value="none">Aucune (coupe sèche)</option>` +
     META.transitions.map((t) => `<option value="${t}">${t}</option>`).join("");
 
-  let vopts = `<option value="">🎲 Aléatoire (meilleur moteur dispo)</option>`;
-  for (const g of META.voices) {
-    const vs = g.voices.filter((v) => v.enabled && v.ready);
-    if (!vs.length) continue;
-    vopts += `<optgroup label="${esc(g.label)}${g.available ? "" : " — indisponible"}">` +
-      vs.map((v) => `<option value="${esc(v.name)}" ${g.available ? "" : "disabled"}>${esc(v.name)}</option>`).join("") + `</optgroup>`;
-  }
-  $("#voice").innerHTML = vopts;
-
   $("#themes").innerHTML = META.themes.map((t) => `<button class="theme" data-value="${t.key}">
     <div class="sw" style="background:${t.bg}">${t.colors.map((c) => `<i style="background:${c}"></i>`).join("")}</div><b>${esc(t.name)}</b></button>`).join("");
 
@@ -460,6 +602,7 @@ function buildSettings() {
 }
 
 function syncSettings() {
+  syncLanguages();
   const o = state.options;
   $$("#mode button").forEach((b) => b.classList.toggle("active", b.dataset.value === o.mode));
   $$("#renderer button").forEach((b) => b.classList.toggle("active", b.dataset.value === o.renderer));
@@ -474,14 +617,17 @@ function syncSettings() {
   $("#opts-hint").textContent = (o.ai_images || o.cover === "ai")
     ? (gen.length ? `Images générées par : ${gen.map((w) => w.label.split(" (")[0]).join(", puis ")}.${gen[0].name === "pollinations" ? " Pollinations gratuit : compte 45 s par image." : ""}`
       : "Aucun fournisseur d'images prêt : voir Réglages → Images.") : "";
+  const source = state.lang || "fr";
+  const compatible = compatibleVoices(source);
+  $("#voice").innerHTML = voiceChoices(compatible);
+  if (o.voice && !compatible.some(v => v.name === o.voice)) o.voice = "";
   $("#voice").value = o.voice || "";
   BOOL_OPTS.forEach((k) => { $("#" + k).checked = !!o[k]; });
   const voice = o.mode === "voice";
-  $("#voice-field").classList.toggle("hidden", !voice);
   $$("[data-only=voice]").forEach((el) => el.classList.toggle("hidden", !voice));
   const el = META.voices.find((g) => g.engine === "elevenlabs");
   $("#voice-hint").textContent = [
-    voice && el && !el.available ? "ElevenLabs inactif (pas de clé) : MeloTTS puis Piper." : "",
+    voice && el && !el.available ? "Voix locales uniquement." : "",
     voice && o.voice_mode === "alternate" ? (o.voice ? `Dialogue : ${o.voice} + une voix de l'autre genre.` : "Dialogue : deux voix tirées au sort, homme et femme si possible.") : "",
   ].filter(Boolean).join(" ");
   updateEstimate();
@@ -514,6 +660,7 @@ $("#themes").addEventListener("click", (e) => {
 ["transitions", "text_style", "resolution", "music_volume", "voice", "voice_mode", "translate", "cover"].forEach((k) =>
   $("#" + k).addEventListener("input", (e) => {
     state.options[k] = k === "resolution" ? +e.target.value : k === "music_volume" ? +e.target.value : e.target.value;
+    if (k === "translate") syncSettings();
     saveDraft();
     if (k === "voice" || k === "voice_mode" || k === "cover") syncSettings();
   }));
@@ -529,8 +676,9 @@ async function playVoice(name, btn) {
     const r = await fetch("/api/preview-voice", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name }) });
     if (!r.ok) throw new Error((await r.json()).error || "Erreur");
     const player = $("#audio-player");
+    if (player.src.startsWith("blob:")) URL.revokeObjectURL(player.src);
     player.src = URL.createObjectURL(await r.blob());
-    player.play();
+    await player.play();
   } catch (e) { toast(e.message, true); }
   btn.textContent = old;
   btn.disabled = false;
@@ -540,6 +688,7 @@ $("#btn-preview-voice").addEventListener("click", (e) => playVoice($("#voice").v
 // ------------------------------------------------------------------ génération
 function renderOptions() {
   const o = { ...state.options };
+  delete o.lang;
   if (!o.voice) delete o.voice;
   if (!o.translate) delete o.translate;
   return o;
@@ -548,17 +697,30 @@ function renderOptions() {
 function payload() {
   return {
     title: state.title, hashtags: state.hashtags, hook: state.hook, youtube_title: state.youtube_title,
-    sources: state.sources, lang: state.lang,
+    sources: state.sources, lang: state.lang, description: state.description || "",
     slides: state.slides.map(({ text, title, duration, image_prompt, media, highlight, voice, image_credit, sources, cover }) =>
       ({ text, title, duration, image_prompt, media, highlight, voice, image_credit, sources, cover })),
     options: renderOptions(),
   };
 }
 
+function missingVoice(source, opts, preview = false) {
+  const main = opts.translate || source;
+  const extra = preview || opts.language_mode === "subtitles" ? [] : (opts.languages || []);
+  return [main,...extra].find(code => !compatibleVoices(code).some(v => !v.manual ||
+    v.name === opts.language_voices?.[code] || (code === source && opts.voice === v.name)));
+}
+
 async function generate(preview) {
   if (!state.slides.length) return toast("Ajoute au moins un slide", true);
   const body = payload();
+  if (body.options.mode === "voice" && body.slides.some(s => cleanText(s.text))) {
+    const missing = missingVoice(body.lang || "fr",body.options,preview);
+    if (missing) return toast(`Choisis une voix en ${langLabel(missing)} ou installe-la dans Réglages → Voix.`,true);
+  }
   if (preview) body.options.preview = true;
+  if (!preview && body.options.languages?.length && !(await confirmBox(
+    "Générer les versions sélectionnées ? La traduction et la synthèse vocale peuvent consommer des crédits.", "Générer"))) return;
   try {
     const { job } = await postJSON("/api/render", body);
     startJob(job);
@@ -616,26 +778,82 @@ function downloadsHTML(e) {
   if (e.preview) return `<span class="muted small">Aperçu basse qualité : rien n'est gardé dans l'historique.</span>`;
   const links = Object.entries(e.videos).map(([f, p]) => `<a class="btn tiny" href="/download/${p}">⬇ Vidéo ${f}</a>`);
   Object.entries(e.thumbnails || {}).forEach(([f, p]) => links.push(`<a class="btn tiny ghost" href="/download/${p}">🖼 Miniature ${f}</a>`));
-  links.push(`<a class="btn tiny ghost" href="/download/${e.srt}">💬 Sous-titres .srt</a>`);
+  for (const [code, track] of Object.entries(e.tracks || {[e.lang || "fr"]: e})) {
+    links.push(`<a class="btn tiny ghost" href="/download/${track.srt}">💬 SRT · ${esc(LANGS[code] || code)}</a>`);
+  }
   links.unshift(`<button class="btn tiny primary" data-kit="${e.id}">Préparer la publication</button>`);
   links.push(`<button class="btn tiny ghost" data-copy="${e.description}">Copier la description YouTube</button>`);
   Object.entries(e.published || {}).forEach(([k, u]) => links.push(`<a class="btn tiny ghost" href="${esc(u)}" target="_blank" rel="noopener">▶ ${k === "youtube" ? "YouTube" : "Short"}</a>`));
   return links.join("");
 }
 
-function showResult(entry, root) {
+function showResult(entry, root, versions = entry.versions || []) {
   const formats = Object.keys(entry.videos);
   const fbox = $("[id$=formats]", root) || $(".r-formats", root);
   const video = $("video", root);
-  fbox.innerHTML = formats.map((f, i) => `<button data-f="${f}" class="${i ? "" : "active"}">${f}</button>`).join("");
-  const play = (f) => {
-    video.src = `/media/output/${entry.videos[f]}`;
+  $(".language-player", root)?.remove();
+  const controls = document.createElement("div");
+  controls.className = "language-player";
+  video.before(controls);
+  const audio = entry.audio_languages || [];
+  const subtitles = entry.tracks ? [entry.lang, ...Object.keys(entry.tracks).filter(code => code !== entry.lang)] : [];
+  if (versions.length > 1) {
+    const row = document.createElement("div");
+    row.className = "chips";
+    versions.forEach(v => {
+      const btn = document.createElement("button");
+      btn.textContent = v.tracks ? Object.keys(v.tracks).join(" + ").toUpperCase() : LANGS[v.lang || "fr"] || v.lang;
+      btn.classList.toggle("active", v.id === entry.id);
+      btn.onclick = () => showResult(v, root, versions);
+      row.append(btn);
+    });
+    controls.append(row);
+  }
+  video.replaceChildren();
+  let format = formats[0], language = audio[0], applyCaptions = () => {};
+  const play = (f, resume = false) => {
+    const time = resume ? video.currentTime : 0;
+    const playing = resume && !video.paused;
+    format = f;
+    video.onloadedmetadata = () => {
+      applyCaptions();
+      if (time) video.currentTime = time;
+      if (playing) video.play().catch(() => {});
+    };
+    video.src = language && language !== audio[0]
+      ? `/api/play/${entry.id}/${f}/${language}` : `/media/output/${entry.videos[f]}`;
     video.style.maxWidth = f === "9:16" ? "300px" : f === "1:1" ? "440px" : "100%";
     video.style.margin = "10px auto";
-    $$("button", fbox).forEach((b) => b.classList.toggle("active", b.dataset.f === f));
+    $$("button", fbox).forEach(b => b.classList.toggle("active", b.dataset.f === f));
   };
-  fbox.onclick = (ev) => ev.target.dataset.f && play(ev.target.dataset.f);
-  play(formats[0]);
+  if (audio.length > 1) {
+    const label = document.createElement("label");
+    label.innerHTML = `Audio<select>${languageList(audio)}</select>`;
+    $("select", label).onchange = e => { language = e.target.value; play(format, true); };
+    controls.append(label);
+  }
+  if (subtitles.length) {
+    const label = document.createElement("label");
+    label.innerHTML = `Sous-titres<select>${languageList(subtitles)}<option value="">Désactivés</option></select>`;
+    const select = $("select", label);
+    controls.append(label);
+    for (const code of subtitles) {
+      const track = document.createElement("track");
+      track.kind = "subtitles";
+      track.default = code === entry.lang;
+      track.label = LANGS[code];
+      track.srclang = code;
+      track.src = "/media/output/" + entry.tracks[code].vtt;
+      video.append(track);
+    }
+    applyCaptions = () => $$("track", video).forEach(t => {
+      t.track.mode = t.srclang === select.value ? "showing" : "disabled";
+    });
+    select.onchange = applyCaptions;
+  }
+  fbox.innerHTML = formats.map(f => `<button data-f="${f}">${f}</button>`).join("");
+  fbox.onclick = ev => ev.target.dataset.f && play(ev.target.dataset.f);
+  play(format);
   $("[id$=downloads]", root).innerHTML = downloadsHTML(entry);
 }
 
@@ -669,10 +887,11 @@ async function loadHistory() {
         <span class="play">▶</span><span class="dur">${fmtDur(e.duration)}</span></div>
       <div class="h-info"><b>${esc(e.title)}</b>
         <span class="muted small">${new Date(e.date).toLocaleString("fr-FR", { dateStyle: "medium", timeStyle: "short" })}, ${e.slides} slides</span>
-        <div class="h-tags">${Object.keys(e.videos).map((f) => `<span class="tag">${f}</span>`).join("")}${["16:9", "9:16", "1:1"].filter((f) => !e.videos[f]).map((f) => `<button class="tag add" data-act="addfmt" data-f="${f}" title="Fabriquer aussi ce format : même voix, même musique">+ ${f}</button>`).join("")}<span class="tag">${esc(voice)}</span><span class="tag">${esc(e.theme)}</span>${e.options?.renderer === "hyperframes" ? `<span class="tag">motion design</span>` : ""}${e.social ? `<span class="tag done">textes prêts</span>` : ""}${e.lang && e.lang !== "fr" ? `<span class="tag">${esc(e.lang)}</span>` : ""}</div>
+        <div class="h-tags">${Object.keys(e.videos).map((f) => `<span class="tag">${f}</span>`).join("")}${(e.tracks ? [] : ["16:9", "9:16", "1:1"]).filter((f) => !e.videos[f]).map((f) => `<button class="tag add" data-act="addfmt" data-f="${f}" title="Fabriquer aussi ce format : même voix, même musique">+ ${f}</button>`).join("")}<span class="tag">${esc(voice)}</span><span class="tag">${esc(e.theme)}</span>${e.options?.renderer === "hyperframes" ? `<span class="tag">motion design</span>` : ""}${e.social ? `<span class="tag done">textes prêts</span>` : ""}<span class="tag">${esc(e.tracks ? Object.keys(e.tracks).join(" · ").toUpperCase() : (e.lang || "fr").toUpperCase())}</span></div>
         ${Object.entries(e.published || {}).map(([k, u]) => `<a class="small" href="${esc(u)}" target="_blank" rel="noopener">${k === "youtube" ? "En ligne sur YouTube" : "Short en ligne"}</a>`).join(" ")}</div>
       <div class="h-actions">
         <button class="btn tiny primary" data-act="kit" title="Textes adaptés à chaque réseau, prêts à copier">Publier</button>
+        <button class="btn tiny ghost" data-act="translate">Traduire</button>
         <button class="btn tiny ghost" data-act="edit">Modifier</button>
         <button class="btn tiny ghost" data-act="redo">Refaire</button>
         <button class="btn tiny ghost danger" data-act="del" title="Supprimer" aria-label="Supprimer">✕</button>
@@ -683,7 +902,8 @@ async function loadHistory() {
     const card = ev.target.closest(".h-card");
     if (!act || !card) return;
     const entry = items.find((x) => x.id === card.dataset.id);
-    if (act === "view") viewEntry(entry);
+    if (act === "translate") translateEntry(entry);
+    if (act === "view") viewEntry(entry, items.filter(i => (i.group || i.id) === (entry.group || entry.id)));
     if (act === "edit") editEntry(entry);
     if (act === "redo") redoEntry(entry);
     if (act === "publish") publishEntry(entry);
@@ -696,10 +916,10 @@ async function loadHistory() {
   };
 }
 
-function viewEntry(entry) {
+function viewEntry(entry, versions) {
   const body = modal(`<h3>${esc(entry.title)}</h3><div class="chips small-chips r-formats"></div><video controls autoplay playsinline></video>
     <div class="downloads" id="modal-downloads"></div>`);
-  showResult(entry, body);
+  showResult(entry, body, versions);
 }
 
 async function editEntry(entry) {
@@ -707,7 +927,7 @@ async function editEntry(entry) {
   try {
     const data = await api(`/api/history/${entry.id}/project`);
     applyImport(data);
-    Object.assign(state.options, data.options || {});
+    Object.assign(state.options, data.options || {}, {translate: "", languages: [], voice: ""});
     syncSettings();
     saveDraft();
     showTab("create");
@@ -934,6 +1154,11 @@ async function runNews(auto) {
     images: $("#news-images").value, lang: $("#news-lang").value, search: $("#news-search").checked,
     auto, publish: auto && $("#news-publish").checked, options: renderOptions(),
   };
+  // L’actu automatique conserve la langue du script, y compris en cas de publication.
+  delete body.options.languages;
+  delete body.options.language_mode;
+  delete body.options.language_voices;
+  delete body.options.translate;
   $("#news-script").disabled = $("#news-auto").disabled = true;
   $("#news-progress").classList.remove("hidden");
   try {
@@ -966,9 +1191,9 @@ $("#news-script").addEventListener("click", () => runNews(false));
 $("#news-auto").addEventListener("click", () => runNews(true));
 
 function redoEntry(entry) {
-  const voiceSel = $("#voice").innerHTML;
+  const voiceSel = voiceChoices(compatibleVoices(entry.lang || "fr"));
   const body = modal(`<h3>🔁 Refaire « ${esc(entry.title)} »</h3>
-    <p class="muted small">Même musique, mêmes couleurs, mêmes transitions. Change ce que tu veux :</p>
+    <p class="muted small">${entry.tracks ? "Seule la langue principale sera reprise. Utilise Traduire pour plusieurs langues. " : ""}Même musique, mêmes couleurs, mêmes transitions. Change ce que tu veux :</p>
     <div class="grid2">
       <div class="field"><label for="redo-voice">Voix</label><select id="redo-voice">${voiceSel}</select></div>
       <div class="field"><label for="redo-vmode">Nombre de voix</label><select id="redo-vmode">
@@ -996,6 +1221,126 @@ function redoEntry(entry) {
 }
 
 // ------------------------------------------------------------------ page réglages
+let library, modelBusy = false, refreshing = false, requestedLanguage = "";
+const languageNames = new Intl.DisplayNames(["fr"], {type: "language"});
+const regionNames = new Intl.DisplayNames(["fr"], {type: "region"});
+function langLabel(code) {
+  return LANGS[code] || languageNames.of(code) || code;
+}
+function modelName(m) {
+  const key = m.label || m.id;
+  const country = key.match(/^[a-z]{2}_([A-Z]{2})-/)?.[1];
+  return country ? `${regionNames.of(country)} · ${key.slice(6)}` : key;
+}
+function renderLibrary() {
+  if (!library) return;
+  const lang = $("#model-language").value, engine = $("#model-engine").value, status = $("#model-state").value;
+  const norm = text => text.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+  const query = norm($("#model-search").value.trim());
+  const installedVoices = new Map();
+  for (const v of META.voices.flatMap(g => g.voices)) {
+    if (!v.ready || !v.enabled || !v.model) continue;
+    if (!installedVoices.has(v.model)) installedVoices.set(v.model, []);
+    installedVoices.get(v.model).push(v);
+  }
+  const items = library.items.filter(m => (!lang || m.lang === lang) && (!engine || m.engine === engine)
+    && (!status || status === m.status) && norm([m.id, modelName(m), m.repo, m.engine, langLabel(m.lang)].join(" ")).includes(query));
+  items.sort((a,b) => Number(b.status === "installed") - Number(a.status === "installed") ||
+    langLabel(a.lang).localeCompare(langLabel(b.lang), "fr"));
+  $("#model-count").textContent = `${items.length} résultat(s) · ${library.items.filter(m => m.status === "installed").length} modèles installés`;
+  const button = (action, label, cls = "") => `<button class="btn tiny ${cls}" data-task="${action}" ${modelBusy ? "disabled" : ""}>${label}</button>`;
+  $("#model-results").innerHTML = items.map(m => {
+    const installed = m.status === "installed";
+    const action = m.status === "missing" ? button("install", "Télécharger") :
+      m.status === "protected" ? "Fichiers protégés" :
+      (installed ? button(m.enabled ? "disable" : "enable", m.enabled ? "Désactiver" : "Activer", "ghost") : "Incomplet") + button("delete", "Supprimer", "ghost danger");
+    const local = installedVoices.get(m.id) || [];
+    const listen = local.length ? `<div class="row"><select aria-label="Voix à écouter">${local.map(v => `<option>${esc(v.name)}</option>`).join("")}</select>${button("listen", "▶ Écouter", "ghost")}</div>` : "";
+    return `<article class="model" data-key="${esc(m.id)}">
+      <div><b>${esc(langLabel(m.lang))} · ${esc(modelName(m))}</b>
+      ${installed ? `<span class="pill ${m.enabled ? "on" : "off"}">${m.enabled ? "Installé" : "Désactivé"}</span>` : ""}
+      <div class="hint">${esc(m.engine.toUpperCase())} · ${m.size ? fmtSize(m.size) : "Taille à vérifier"}${m.speakers > 1 ? " · " + m.speakers + " voix" : ""} · ${esc(m.license)}</div>
+      <a class="small" href="${esc(m.link)}" target="_blank" rel="noopener noreferrer">${esc(m.repo)} ↗</a></div>
+      <div class="model-buttons">${action}</div>${listen}</article>`;
+  }).join("") || '<p class="hint">Aucun modèle pour ces filtres.</p>';
+}
+async function fetchLibrary() {
+  library = await api("/api/voice-models");
+  const filter = $("#model-language");
+  const selected = requestedLanguage || filter.value;
+  requestedLanguage = "";
+  const langs = [...new Set(library.items.map(m => m.lang))].sort((a,b) => langLabel(a).localeCompare(langLabel(b),"fr"));
+  filter.innerHTML = '<option value="">Toutes les langues</option>' + langs.map(code => `<option value="${code}">${esc(langLabel(code))}</option>`).join("");
+  filter.value = selected;
+  renderLibrary();
+}
+async function refreshModels(force = false, repo = "") {
+  if (refreshing) return;
+  refreshing = true;
+  const note = $("#model-status");
+  $("#model-refresh").disabled = $("#model-add").disabled = true;
+  try {
+    const {job} = await postJSON("/api/voice-models/refresh", {force,repo});
+    const {result} = await followJob(job, j => { if (!modelBusy) note.textContent = j.message + "…"; });
+    if (repo) {
+      clearModelFilters();
+      $("#model-search").value = repo;
+    }
+    if (force || result.added || repo) await fetchLibrary();
+    if (!modelBusy) note.textContent = result.errors.length ? "Catalogue local conservé. Sources indisponibles · " + result.errors.join(", ") :
+      result.added ? `${result.added} nouveaux modèles détectés.` : "Catalogue à jour.";
+  } catch (e) { note.textContent = e.message; }
+  finally {
+    refreshing = false;
+    $("#model-refresh").disabled = $("#model-add").disabled = false;
+  }
+}
+function clearModelFilters() {
+  $$(".model-filters input, .model-filters select").forEach(e => e.value = "");
+}
+function openVoiceLibrary(code) {
+  closeModal();
+  clearModelFilters();
+  requestedLanguage = code;
+  showTab("settings");
+  $("#voice-library").scrollIntoView({block: "start"});
+}
+$("#model-refresh").onclick = () => refreshModels(true);
+$("#model-add").onclick = () => {
+  const repo = $("#model-repo").value.trim();
+  if (repo) refreshModels(true,repo);
+};
+$$(".model-filters input, .model-filters select").forEach(e => e.oninput = renderLibrary);
+$("#model-results").onclick = async e => {
+  const btn = e.target.closest("[data-task]");
+  if (!btn || modelBusy) return;
+  const row = btn.closest("article"), action = btn.dataset.task;
+  const model = library.items.find(m => m.id === row.dataset.key);
+  if (action === "listen") return playVoice($("select",row).value,btn);
+  const folder = library.folder;
+  const shared = library.shared && model.repo === "rhasspy/piper-voices";
+  if (action === "delete" && !(await confirmBox(`Supprimer ${modelName(model)} et toutes ses voix ? ${shared ? "Le dossier " + folder + " est partagé. Cela affectera les autres applications. Désactiver permet de garder les fichiers." : "Les vidéos déjà créées seront conservées."}`, "Supprimer"))) return;
+  if (action === "install" && model.id.startsWith("hf-") && !(await confirmBox(`Télécharger depuis ${model.repo} ? Licence · ${model.license}. Vérifie la source et les conditions avant utilisation. La compatibilité sera contrôlée à l’installation.`, "Télécharger"))) return;
+  modelBusy = true;
+  renderLibrary();
+  const note = $("#model-status");
+  try {
+    const {job} = await postJSON("/api/voice-models/" + encodeURIComponent(model.id), {action, folder, confirm:action === "delete" ? model.id : ""});
+    await followJob(job, j => {
+      note.textContent = j.status === "queued" ? "En attente de la fin du rendu…" : `${j.message} · ${Math.round(100*j.progress)} %`;
+    });
+    META = await api("/api/meta");
+    buildSettings();
+    refreshStatus();
+    renderInstalled();
+    await Promise.all([fetchLibrary(),loadVoicesDir()]);
+    note.textContent = modelName(model) + " · " + ({install:"installé",delete:"supprimé",enable:"activé",disable:"désactivé"})[action];
+    toast(note.textContent);
+  } catch (err) { note.textContent = err.message; toast(err.message, true); }
+  finally { modelBusy = false; renderLibrary(); }
+};
+
+
 async function loadSettings() {
   META = await api("/api/meta");
   const lb = $("#logo-box");
@@ -1010,7 +1355,14 @@ async function loadSettings() {
     yt.connected ? `<span class="pill on">connecté</span> ${yt.channel ? esc(yt.channel) : ""}` : `<span class="pill">identifiants reçus</span> Clique sur « Se connecter ».`}</p>`;
   $("#yt-login").disabled = !yt.configured;
   $("#yt-logout").classList.toggle("hidden", !yt.connected);
-  $("#voices-list").innerHTML = META.voices.map((g) => `<div class="voice-group"><h4>${esc(g.label)}
+  renderInstalled();
+  try {
+    await fetchLibrary();
+    if (!modelBusy) refreshModels();
+  } catch (err) { $("#model-status").textContent = err.message; }
+}
+function renderInstalled() {
+  $("#voices-list").innerHTML = META.voices.filter(g => ["elevenlabs","melo"].includes(g.engine)).map((g) => `<div class="voice-group"><h4>${esc(g.label)}
       <span class="pill ${g.available ? "on" : "off"}">${g.available ? "disponible" : esc(g.reason)}</span></h4>
       <div class="voice-items">${g.voices.map((v) => `<div class="list-item"><span class="name">${v.enabled ? "" : "⏸ "}${esc(v.name)}</span>
         ${g.available && v.ready ? `<button class="btn tiny ghost" data-voice="${esc(v.name)}">▶</button>` : ""}</div>`).join("")}</div></div>`).join("");

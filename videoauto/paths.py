@@ -49,6 +49,10 @@ def set_voices_dir(path):
         data.pop("voices_dir", None)
     else:
         data["voices_dir"] = os.path.abspath(path)
+    save_local(data)
+
+
+def save_local(data):
     tmp = LOCAL_FILE + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(data, f, indent=2, ensure_ascii=False)

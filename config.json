@@ -32,7 +32,9 @@
   "engines": [
     "elevenlabs",
     "melo",
-    "piper"
+    "piper",
+    "mgvoca",
+    "mms"
   ],
   "elevenlabs": {
     "model": "eleven_v3",

@@ -67,7 +67,7 @@ Tu peux aussi partir de **tes images et de tes textes** : un slide par image, et
 |---|---|
 | 📰 **Actu automatique** | Flux RSS de vrais sites, tri des sujets les plus repris, lecture des articles, script écrit **uniquement avec les faits trouvés**, sources citées. Thèmes prêts à l'emploi ou sujet libre (« Formule 1 », « politique Madagascar »…). |
 | ✍️ **L'IA de ton choix** | Gemini, Claude, Codex, OpenRouter, OpenAI, Mistral, DeepSeek, Grok, Groq, tout service compatible OpenAI, ou en local avec Ollama et LM Studio. Si une IA ne répond pas, la suivante prend le relais. Sans IA, un script simple est fait à partir des résumés. |
-| 🎙 **Voix** | ElevenLabs (émotions), MeloTTS et Piper (gratuits, en local). Une voix, un dialogue à deux voix, ou une voix par slide. Traduction automatique en anglais, espagnol et allemand. |
+| 🎙 **Voix** | ElevenLabs, MeloTTS, Piper, MG-Voca et MMS-TTS. Une voix, un dialogue à deux voix, ou une voix par slide. Traduction automatique en anglais, espagnol et allemand. |
 | 🎬 **Deux rendus** | **Rapide** avec ffmpeg, ou **motion design** avec [HyperFrames](https://github.com/heygen-com/hyperframes) : titres animés mot à mot, chiffres clés, karaoké, transitions. |
 | 📐 **Tous les formats** | 16:9, 9:16 et 1:1 en un seul rendu. Il manque un format ? On l'ajoute plus tard, avec la même voix et la même musique, sans tout refaire. |
 | 📣 **Kit de publication** | Un texte adapté à chaque réseau (longueur, ton, hashtags, liens), avec compteurs de caractères et boutons Copier. Envoi direct sur YouTube. |
@@ -104,7 +104,7 @@ sudo apt install ffmpeg      # si ce n'est pas déjà fait
 ./web.sh                     # ouvre l'interface dans le navigateur
 ```
 
-Première vidéo en 1 minute : onglet **Créer**, bouton **Ouvrir script.json** (un projet de démo est fourni), puis **Générer la vidéo**.
+Pour une première vidéo, choisis une voix dans **Réglages → Voix**, puis passe à l’onglet **Créer**, bouton **Ouvrir script.json** (un projet de démo est fourni), puis **Générer la vidéo**.
 
 `./setup.sh` crée tout **dans le dossier du projet** : `.venv/` (Python), `.venv-melo/` (MeloTTS), `voices/` (voix Piper),
 `.hyperframes/` (motion design). Rien n'est installé ailleurs, à part ffmpeg.
@@ -144,6 +144,31 @@ L'IA n'intervient que pour écrire : le script, les textes des réseaux et les t
 - **Mes vidéos** : revoir, télécharger, **Publier** (kit des réseaux), **Modifier** (recharge le projet), **Refaire**
   (autre voix, autre thème, même musique), **+ 9:16** pour ajouter un format manquant.
 - **Réglages** : logo en filigrane, tes musiques, clé ElevenLabs, IA rédactrices, connexion YouTube, écoute des voix.
+
+### Créer une vidéo multilingue
+
+Dans **Créer**, indique la langue du script, choisis la langue principale, puis clique sur les langues supplémentaires.
+Dans **Mes vidéos → Traduire**, choisis les langues et les formats à partir du projet sauvegardé. Pour obtenir uniquement
+une version anglaise, choisis l’anglais comme langue principale et laisse les langues supplémentaires vides.
+
+| Sortie | Résultat par format |
+| --- | --- |
+| Une vidéo par langue | Un MP4 par langue, avec son rythme, son texte à l’écran et sa miniature. |
+| Un MP4 · voix et sous-titres | Un MP4 avec une voix et des sous-titres sélectionnables par langue. Chaque scène attend la fin de la narration la plus longue. |
+| Un MP4 · sous-titres multilingues | Seule la voix principale est synthétisée. En mode lecture, la vidéo reste sans narration. |
+
+Le lecteur permet de sélectionner la voix et les sous-titres séparément. Clique sur une vidéo pour retrouver les versions
+du même groupe. Les fichiers SRT sont disponibles par langue. Les exports multipistes utilisent FFmpeg et placent les titres
+et le texte dans les sous-titres. Les inscriptions déjà présentes dans les images restent inchangées. Pour conserver le
+karaoké et les animations HyperFrames, choisis des vidéos séparées.
+
+L’aperçu rapide couvre la langue principale. **Actu auto** conserve la langue de son script. Pour traduire une actualité,
+ouvre son script dans **Créer** ou sa vidéo dans **Mes vidéos**. La publication YouTube intégrée joint uniquement le SRT
+principal au format 16:9. Vérifie la prise en charge des pistes supplémentaires sur chaque plateforme avant diffusion.
+
+La traduction utilise les rédacteurs configurés. La synthèse demande une voix compatible pour chaque langue parlée.
+Ces services peuvent consommer des crédits. Les vidéos terminées restent dans l’historique si une autre version échoue.
+Pour relancer les tests locaux avec FFmpeg et sans requête IA, utilise `.venv/bin/python -m unittest discover -s tests -v`.
 
 ## En ligne de commande
 
@@ -275,7 +300,9 @@ barre de progression, et en 9:16 une **accroche** dès la première seconde (cha
 |---|---|---|---|
 | **ElevenLabs v3** | en ligne | payant (offre gratuite limitée, non commerciale) | rires, émotions, très naturel |
 | **MeloTTS** | local | gratuit | naturel |
-| **Piper** | local | gratuit | très rapide, voix FR et EN |
+| **Piper** | local | gratuit | catalogue officiel et modèles communautaires |
+| **MG-Voca** | local | gratuit | deux voix malgaches expérimentales |
+| **MMS-TTS ONNX** | local | non commercial | choix manuel uniquement |
 
 - Ordre d'essai dans `config.json` → `engines`, avec repli automatique (pas de clé, plus de crédits, pas d'internet…).
 - `voice_mode` : `per_video` (une voix), `alternate` (dialogue homme et femme, un slide sur deux), `per_slide`.
@@ -285,6 +312,31 @@ barre de progression, et en 9:16 une **accroche** dès la première seconde (cha
 - **ElevenLabs** : mets ta clé dans *Réglages*, puis `./run.sh --list-elevenlabs-voices` et copie les `voice_id` dans
   `voices.json`. Balises d'émotion : `[laughs]` `[sighs]` `[excited]` `[whispers]`… (retirées des sous-titres).
   L'audio est mis en cache : refaire une vidéo ne recoûte rien.
+
+### Télécharger ou retirer des voix
+
+**Réglages → Voix** interroge le catalogue Piper et plusieurs recherches publiques sur Hugging Face à l’ouverture,
+au plus une fois par jour en cas de succès. **Actualiser** relance la détection. Hors connexion, les références
+en cache et les modèles installés restent disponibles. Les requêtes de découverte contiennent les noms des familles
+de modèles, jamais les scripts. La recherche couvre une sélection des dépôts récents et populaires.
+Utilise **Ajouter un dépôt Hugging Face** avec un identifiant public comme `Xenova/mms-tts-spa` pour en vérifier un autre.
+
+- Le catalogue reconnaît les paires Piper `langue_PAYS-nom.onnx` et `.onnx.json`, les modèles MG-Voca avec le même
+  traitement du texte, et les variantes MMS-TTS ONNX avec vocabulaire compatible. Une nouvelle architecture nécessite
+  un moteur dédié. Les références communautaires sont des candidates, validées lors du téléchargement.
+- **Télécharger** récupère uniquement les fichiers de données choisis, contrôle leur taille et leurs empreintes,
+  puis les installe. Un modèle à plusieurs voix se gère en bloc. Les voix communautaires se choisissent manuellement.
+  Vérifie la fiche du dépôt avant diffusion. Le statut technique ne garantit ni la qualité ni les droits commerciaux.
+- Le dossier Piper peut être partagé. **Désactiver** conserve les fichiers et modifie uniquement Actucast.
+  **Supprimer** retire les fichiers du modèle choisi, y compris pour les autres applications qui les partagent.
+  Les téléchargements communautaires et MG-Voca sont isolés dans `.models/` du projet.
+- Les voix Piper sont facultatives à l’installation. `./setup.sh --with-piper` réinstalle la sélection historique FR/EN.
+  Choisis la voix dans **Créer** ou **Mes vidéos → Traduire** après téléchargement.
+
+[MG-Voca](https://huggingface.co/darioooooo0o/malagasy-tts-mgvoca) s’appuie sur tiny-voca (Apache 2.0).
+Les enregistrements Afrivoice Malagasy de Digital Umuganda (CC BY 4.0) ont été rééchantillonnés, filtrés, alignés
+et transcrits. Les volontaires n’ont pas signé d’autorisation spécifique pour une voix de produit.
+Voir [les crédits](videoauto/vendor/mgvoca/NOTICE.md) et [la licence](videoauto/vendor/mgvoca/LICENSE).
 
 ## Donner un projet
 

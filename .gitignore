@@ -35,3 +35,6 @@ music/*
 # --- système
 .DS_Store
 *.swp
+
+# Modèles de synthèse locaux facultatifs
+.models/

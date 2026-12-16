@@ -94,6 +94,8 @@ def title_layer(W, H, title, subtitle, theme):
     """Titre + sous-titre centrés, sur calque transparent (pour l'animation d'apparition)."""
     s = min(W, H) / 720
     layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    if not title:
+        return layer
     d = ImageDraw.Draw(layer)
     f, lines, size = fit_text(d, title, theme.font, W - int(160 * s), H * 0.45, int(84 * s), max_lines=3)
     lh = int(size * 1.15)

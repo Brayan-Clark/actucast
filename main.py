@@ -82,17 +82,17 @@ def cmd_preview(which):
     os.makedirs(out_dir, exist_ok=True)
     engines = tts.make_engines(proj.load_config(), os.path.join(ROOT, "temp"))
     try:
-        for name in (["elevenlabs"] if which == "elevenlabs" else ["melo", "piper"]):
+        for name in (["elevenlabs"] if which == "elevenlabs" else ["melo", "piper", "mgvoca"]):
             engine = engines[name]
             ok, why = engine.available()
             if not ok:
                 print(f"⏭  {name} : {why}")
                 continue
-            for v in (v for v in voices.load_voices() if v["engine"] == name and engine.voice_ok(v)):
+            for v in (v for v in voices.load_voices() if v["engine"] == name and v["enabled"] and not v.get("manual") and engine.voice_ok(v)):
                 who = v["name"].split(" (")[0]
                 text = (f"[excited] Bonjour, je suis {who} ! [laughs] Voici votre résumé tech et IA du jour."
                         if name == "elevenlabs" else f"Bonjour, je suis {who}. Voici votre résumé tech et IA du jour.")
-                pcm, _ = engine.synth(v, text)
+                pcm, _ = engine.synth(v, voices.preview_text(v, text))
                 path = os.path.join(out_dir, f"{name}_" + re.sub(r"[^\w]+", "_", v["name"]).strip("_") + ".wav")
                 write_wav(path, pcm)
                 print("🔊", path)

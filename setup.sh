@@ -4,7 +4,8 @@
 #   .venv-melo/   MeloTTS (Python 3.10 dans .python/, dépendances séparées)
 #   .cache/       modèles téléchargés (HuggingFace, NLTK)
 # Seul ffmpeg est un outil système.
-#   ./setup.sh              installe tout
+#   ./setup.sh              installe les moteurs, puis choisis les voix dans Réglages
+#   ./setup.sh --with-piper  ajoute les modèles FR/EN historiques
 #   ./setup.sh --no-melo    sans MeloTTS (plus léger : ~2 Go en moins)
 #   ./setup.sh --hyperframes  installe seulement le rendu HyperFrames (Node.js 22.19+ requis)
 set -e
@@ -22,10 +23,12 @@ mkdir -p voices images output music
 # (local.json), par exemple un dossier partagé avec d'autres programmes.
 VOICES_DIR="$(.venv/bin/python -c 'from videoauto.paths import voices_dir; print(voices_dir())')"
 mkdir -p "$VOICES_DIR"
-echo "🗣  Voix Piper ($VOICES_DIR)"
-for VOICE in fr_FR-siwis-medium fr_FR-tom-medium fr_FR-upmc-medium fr_FR-mls-medium en_US-lessac-medium en_US-ryan-medium; do
-  [ -f "$VOICES_DIR/$VOICE.onnx" ] || (cd "$VOICES_DIR" && "$ROOT/.venv/bin/python" -m piper.download_voices "$VOICE")
-done
+echo "🗣  Choisis tes voix dans Réglages → Voix ($VOICES_DIR)"
+if [[ " $* " == *" --with-piper "* ]]; then
+  for VOICE in fr_FR-siwis-medium fr_FR-tom-medium fr_FR-upmc-medium fr_FR-mls-medium en_US-lessac-medium en_US-ryan-medium; do
+    [ -f "$VOICES_DIR/$VOICE.onnx" ] || (cd "$VOICES_DIR" && "$ROOT/.venv/bin/python" -m piper.download_voices "$VOICE")
+  done
+fi
 
 install_hyperframes() {
   echo "🎞  HyperFrames (rendu motion design, dossier .hyperframes/)"
@@ -39,7 +42,7 @@ install_hyperframes() {
 if [ "$1" = "--hyperframes" ]; then install_hyperframes; exit 0; fi
 install_hyperframes
 
-if [ "$1" != "--no-melo" ]; then
+if [[ " $* " != *" --no-melo "* ]]; then
   echo "🗣  MeloTTS (.venv-melo) — peut prendre quelques minutes la première fois"
   export UV_PYTHON_INSTALL_DIR="$ROOT/.python" UV_CACHE_DIR="$ROOT/.cache/uv"
   export HF_HOME="$ROOT/.cache/hf" NLTK_DATA="$ROOT/.cache/nltk_data"

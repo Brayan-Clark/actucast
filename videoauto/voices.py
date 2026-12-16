@@ -3,24 +3,56 @@ import json
 import os
 import random
 
-from . import tts
+from . import paths, tts, voice_store, voice_sources
 from .paths import STATE_FILE, VOICES_FILE
 
-DEFAULT_ENGINES = ["elevenlabs", "melo", "piper"]
+DEFAULT_ENGINES = ["mgvoca", "elevenlabs", "melo", "piper", "mms"]
 
 
 def load_voices():
-    data = json.load(open(VOICES_FILE, encoding="utf-8"))["voices"]
+    with open(VOICES_FILE, encoding="utf-8") as file:
+        data = json.load(file)["voices"]
     for v in data:
         v.setdefault("engine", "piper")
         v.setdefault("enabled", True)
-        v.setdefault("lang", "multi" if v["engine"] == "elevenlabs" else "fr")  # ElevenLabs v3 parle toutes les langues
+        v.setdefault("lang", "multi" if v["engine"] == "elevenlabs" else "fr")
+    # Conserver les noms personnalisés, compléter les autres modèles présents sur disque.
+    existing = {(v.get("model"), v.get("speaker")) for v in data}
+    known = {v.get("model") for v in data}
+    folder = paths.voices_dir()
+    disabled = paths._local().get("disabled_models", [])
+    for key, info in voice_store.MODELS.items():
+        if voice_store.state(key, folder) != "installed":
+            continue
+        if key == voice_store.MG:
+            for i, name in enumerate(("MG-Voca (femme)", "MG-Voca (homme)")):
+                data.append(dict(engine="mgvoca", model=key, lang="mg", speaker=i, gender="fh"[i],
+                                 name=name, enabled=True))
+            continue
+        for i in range(info["speakers"]):
+            if (key, i if info["speakers"] > 1 else None) in existing:
+                continue
+            suffix = f" · #{i + 1}" if info["speakers"] > 1 else ""
+            data.append(dict(engine="piper", model=key, lang=key.split("_")[0], name=key + suffix,
+                             speaker=i if suffix else None, enabled=True, manual=key in known))
+    for item in voice_sources.installed():
+        for i in range(item["speakers"]):
+            suffix = f" · #{i + 1}" if item["speakers"] > 1 else ""
+            data.append(dict(engine=item["engine"], lang=item["lang"], model=item["id"],
+                             name=f"{item['label']} · {item['repo'].split('/')[0]}{suffix}",
+                             speaker=i if suffix else None, enabled=True, community=True,
+                             manual=True, restricted=item["engine"] == "mms" or "nc" in item["license"].lower()))
+    for v in data:
+        if v.get("model") in disabled:
+            v["enabled"] = False
     return data
 
 
-def usable(voices, engine, lang=None):
-    return [v for v in voices if v["engine"] == engine.name and v["enabled"] and engine.voice_ok(v)
-            and (not lang or v["lang"] in (lang, "multi"))]
+def usable(voices, engine, lang=None, explicit=None):
+    return [v for v in voices if v["engine"] == engine.name and v["enabled"]
+            and (not v.get("manual") or explicit == v["name"])
+            and (not lang or v["lang"] == lang or (v["lang"] == "multi" and lang in ("fr","en","es","it","pt","de")))
+            and engine.voice_ok(v)]
 
 
 def catalog(engines):
@@ -30,7 +62,8 @@ def catalog(engines):
     for name, engine in engines.items():
         ok, why = engine.available()
         out.append({"engine": name, "label": engine.label, "available": ok, "reason": why,
-                    "voices": [{"name": v["name"], "enabled": v["enabled"], "ready": engine.voice_ok(v)}
+                    "voices": [{"name": v["name"], "enabled": v["enabled"], "ready": engine.voice_ok(v), "lang": v["lang"], "model": v.get("model"), "manual": bool(v.get("manual")),
+                                "restricted": bool(v.get("restricted"))}
                                for v in voices if v["engine"] == name]})
     return out
 
@@ -85,15 +118,19 @@ def synthesize(texts, engines, opts, log=print, progress=None, slide_voices=None
     for name in order:
         engine = engines[name]
         ok, why = engine.available()
-        pool = usable(voices, engine, lang) if ok else []
+        pool = usable(voices, engine, lang, opts.get("voice")) if ok else []
         if pool:
             pools[name] = pool
         elif not opts.get("voice"):
             log(f"   ⏭  {name} ignoré : {why or f'aucune voix activée en « {lang} »'}")
 
+    if not pools:
+        raise ValueError(f"Aucune voix disponible pour {lang}. Ouvre Réglages → Voix.")
     plans = []
     if opts.get("voice"):
-        match = [v for v in voices if opts["voice"].lower() in v["name"].lower()]
+        available = [v for pool in pools.values() for v in pool]
+        match = [v for v in available if opts["voice"] == v["name"]] or [
+            v for v in available if opts["voice"].lower() in v["name"].lower()]
         if not match:
             raise ValueError(f"Aucune voix ne correspond à « {opts['voice']} »")
         a = match[0]
@@ -140,3 +177,24 @@ def remember(voice_name):
     os.makedirs(os.path.dirname(STATE_FILE), exist_ok=True)
     with open(STATE_FILE, "w") as f:
         f.write(voice_name)
+
+
+def preview_text(voice, default):
+    return {
+        "fr": "Bonjour et bienvenue. Voici les dernières nouvelles du jour.",
+        "mg": "Manao ahoana daholo! Ireto ny vaovao farany eto Madagasikara.",
+        "en": "Hello and welcome. Here are today's top stories.",
+        "es": "Hola y bienvenidos. Estas son las noticias más importantes de hoy.",
+        "de": "Hallo und herzlich willkommen. Hier sind die Nachrichten des Tages.",
+        "pt": "Olá, sejam bem-vindos. Aqui estão as notícias de hoje.",
+        "it": "Buongiorno a tutti. Ecco le notizie di oggi.",
+        "ar": "مرحباً بكم. إليكم آخر الأخبار.",
+        "zh": "大家好，欢迎收听今天的新闻。",
+        "ru": "Здравствуйте! Вот последние новости дня.",
+        "nl": "Hallo en welkom. Hier is het nieuws van vandaag.",
+        "ja": "こんにちは。今日のニュースです。",
+        "ko": "안녕하세요. 오늘의 뉴스입니다.",
+        "hi": "नमस्ते, आज की मुख्य खबरें सुनिए।",
+        "pl": "Dzień dobry. Oto najnowsze wiadomości.",
+        "tr": "Merhaba, günün haberlerine hoş geldiniz.",
+    }.get(voice.get("lang"), default)

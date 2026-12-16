@@ -13,10 +13,10 @@ import webbrowser
 
 from flask import Flask, abort, jsonify, request, send_file, send_from_directory
 
-from videoauto import (ai_images, history, image_search, hyper, llm, news, paths, project as proj, publish, render, social, storage,
-                       theme, tts, voices)
+from videoauto import (ai_images, history, image_search, hyper, llm, multilingual, news, paths, project as proj, publish, render, social, storage,
+                       theme, tts, voices, voice_store, voice_sources)
 from videoauto.audio import write_wav
-from videoauto.media import TRANSITIONS
+from videoauto.media import TRANSITIONS, ffmpeg
 from videoauto.paths import ASSETS_DIR, CACHE_DIR, MEDIA_EXT, MUSIC_DIR, OUTPUT_DIR, ROOT
 
 STATIC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
@@ -72,23 +72,93 @@ def submit(fn, parallel=False):
     return job_id
 
 
-def render_fn(project, options):
+def check_voices(codes, opts):
+    engines = tts.make_engines(opts, os.path.join(CACHE_DIR, "web_tmp"))
+    try:
+        catalog = voices.load_voices()
+        order = [opts["engine"]] if opts.get("engine") else opts["engines"]
+        missing = []
+        chosen = opts.get("language_voices", {})
+        for lang in codes:
+            pool = [v for name in order if engines[name].available()[0]
+                    for v in voices.usable(catalog, engines[name], lang, chosen.get(lang))]
+            if not pool:
+                missing.append(lang)
+            elif chosen.get(lang) and not any(v["name"] == chosen[lang] for v in pool):
+                raise ValueError(f"Voix indisponible ou incompatible avec la langue {lang}")
+        if missing:
+            raise ValueError("Aucune voix disponible pour " + ", ".join(missing) +
+                             ". Télécharge une voix dans Réglages → Voix ou choisis les sous-titres seuls.")
+    finally:
+        for engine in engines.values():
+            engine.close()
+
+
+def render_fn(project, options, group=None):
+    source = project.get("lang") or "fr"
+    codes, mode = multilingual.selection(source, options)
+
     def fn(log, progress):
-        p, opts = project, dict(options)
-        lang = opts.pop("translate", None)
-        if lang and lang != (p.get("lang") or "fr"):
-            progress(0.01, "Traduction")
-            cfg = proj.load_config()
-            p = news.translate_project(p, lang, (cfg.get("outro_title", "À demain !"),
-                                                 cfg.get("outro_subtitle", "Abonne-toi pour ne rien rater")),
-                                       writers=cfg.get("writers"), models=cfg.get("llm_models"), log=log)
-            opts["lang"] = lang
-        return render.render(p, opts, progress=progress, log=log)
+        start = time.monotonic()
+        cfg = proj.load_config()
+        opts = {k: v for k, v in options.items() if k not in ("translate", "languages", "language_mode")}
+        settings = render.merge_options(cfg, project, dict(opts, lang=source))
+        proj.validate(project)
+        narrate = settings["mode"] == "voice" and any(tts.clean(s["text"]) for s in project["slides"])
+        if len(codes) > 1 and mode == "audio" and not narrate:
+            raise ValueError("Le doublage nécessite un texte à lire et le mode voix.")
+        if opts.get("voice") and source in codes:
+            opts["language_voices"] = {source: opts["voice"], **opts.get("language_voices", {})}
+            settings["language_voices"] = opts["language_voices"]
+        if narrate:
+            check_voices(codes[:1] if mode == "subtitles" else codes, settings)
+        scripts = {}
+        for i, lang in enumerate(codes):
+            if lang == source:
+                scripts[lang] = dict(project, lang=lang, title=project.get("title") or settings["title"],
+                                     options=dict(project.get("options") or {}, outro_title=settings["outro_title"],
+                                                  outro_subtitle=settings["outro_subtitle"]))
+                continue
+            progress(0.12 * i / len(codes), f"Traduction · {lang.upper()}")
+            original = dict(project, title=project.get("title") or settings["title"],
+                            hashtags=project.get("hashtags") or settings["hashtags"])
+            scripts[lang] = news.translate_project(
+                original, lang, (settings["outro_title"], settings["outro_subtitle"]),
+                writers=cfg.get("writers"), models=cfg.get("llm_models"), log=log)
+
+        batch = group or (uuid.uuid4().hex if len(codes) > 1 else None)
+        targets = codes if mode == "separate" else codes[:1]
+        entries = []
+        for i, lang in enumerate(targets):
+            script = scripts[lang]
+            local = dict(opts, lang=lang)
+            explicit = opts.get("language_voices", {}).get(lang)
+            if lang != source or explicit:
+                local["voice"] = explicit or ""
+            if i:
+                # Réutiliser les médias générés une seule fois, sans nouvelle dépense IA.
+                base = entries[0]
+                saved = proj.load(os.path.join(OUTPUT_DIR, base["id"], "sources", "project.json"))
+                local.update(seed=base["seed"], ai_images=False)
+                if settings["cover"] == "ai":
+                    local["cover"] = "mosaic"
+                script = dict(script, slides=[dict(slide, image=prev["image"])
+                                             for slide, prev in zip(script["slides"], saved["slides"])])
+            entry = render.render(
+                script, local, log=log, group=batch, tracks=scripts if mode != "separate" else None,
+                dub=mode == "audio",
+                progress=lambda f, msg: progress(0.12 + 0.88 * (i + f) / len(targets), f"{lang.upper()} · {msg}"))
+            entries.append(entry)
+        result = dict(entries[0], render_time=round(time.monotonic() - start, 1))
+        if len(entries) > 1:
+            result["versions"] = entries
+            result["warnings"] = [w for e in entries for w in e.get("warnings", [])]
+        return result
     return fn
 
 
-def enqueue(project, options):
-    return submit(render_fn(project, options))
+def enqueue(project, options, group=None):
+    return submit(render_fn(project, options, group))
 
 
 # ---------------------------------------------------------------- références de médias
@@ -155,6 +225,22 @@ def media(kind, rel):
     if not path:
         abort(404)
     return send_file(path, conditional=True)
+
+
+@app.get("/api/play/<run_id>/<fmt>/<lang>")
+def play_language(run_id, fmt, lang):
+    """Lecteurs sans sélection audio native. Remux local, sans réencodage ni copie permanente."""
+    entry = history.find(run_id)
+    if not entry or lang not in entry.get("audio_languages", []) or fmt not in entry["videos"]:
+        abort(404)
+    src = ref_to_path("output:" + entry["videos"][fmt])
+    if not src:
+        abort(404)
+    index = entry["audio_languages"].index(lang)
+    with tempfile.TemporaryDirectory() as tmp:
+        path = os.path.join(tmp, "lecture.mp4")
+        ffmpeg("-i", src, "-map", "0:v:0", "-map", f"0:a:{index}", "-c", "copy", "-movflags", "+faststart", path)
+        return send_file(path, conditional=True, etag=False)
 
 
 @app.get("/download/<path:rel>")
@@ -323,7 +409,24 @@ def api_render():
         project = proj.validate(build_project(data))
     except ValueError as e:
         return jsonify({"error": str(e)}), 400
-    return jsonify({"job": enqueue(project, data.get("options", {}))})
+    return queue_web_render(project, data.get("options", {}))
+
+
+def queue_web_render(project, options, group=None):
+    if not isinstance(options, dict):
+        return jsonify(error="Options invalides"), 400
+    if options.get("theme") and options["theme"] not in theme.list_themes():
+        return jsonify(error="Thème inconnu"), 400
+    # Seule la route dédiée peut écrire dans un rendu existant.
+    options["add_to"] = ""
+    selection = options.get("language_voices", {})
+    if not isinstance(selection, dict) or any(k not in multilingual.ISO or not isinstance(v, str)
+                                              for k, v in selection.items()):
+        return jsonify(error="Sélection de voix invalide"), 400
+    try:
+        return jsonify(job=enqueue(project, options, group))
+    except ValueError as exc:
+        return jsonify(error=str(exc)), 400
 
 
 @app.get("/api/jobs/<job_id>")
@@ -363,8 +466,16 @@ def api_redo(run_id):
         abort(404)
     opts = dict(entry.get("options", {}))
     opts["seed"] = entry["seed"]
-    opts.update({k: v for k, v in (request.get_json(silent=True) or {}).items() if v not in (None, "")})
-    return jsonify({"job": enqueue(proj.load(src), opts)})
+    changes = request.get_json(silent=True) or {}
+    if not isinstance(changes, dict):
+        return jsonify(error="Options invalides"), 400
+    allowed = {"voice", "voice_mode", "formats", "theme", "translate", "languages", "language_mode", "language_voices"}
+    opts.update({k: v for k, v in changes.items() if k in allowed and v not in (None, "")})
+    if changes.get("translate") or changes.get("languages"):
+        opts["ai_images"] = False
+        if opts.get("cover") == "ai":
+            opts["cover"] = "first"
+    return queue_web_render(proj.load(src), opts, entry.get("group") or entry["id"])
 
 
 @app.post("/api/add-format/<run_id>")
@@ -374,6 +485,8 @@ def api_add_format(run_id):
     src = os.path.join(OUTPUT_DIR, run_id, "sources", "project.json")
     if not entry or not os.path.exists(src):
         abort(404)
+    if entry.get("tracks"):
+        return jsonify(error="Choisis les formats dans Traduire pour recréer toutes les pistes."), 400
     formats = [f for f in (request.get_json(silent=True) or {}).get("formats", []) if f in ("16:9", "9:16", "1:1")]
     formats = [f for f in formats if f not in entry["videos"]]
     if not formats:
@@ -393,7 +506,7 @@ def api_news():
         return jsonify({"error": "Choisis un thème ou écris un sujet"}), 400
     cfg = proj.load_config()
     ncfg = cfg.get("news", {})
-    options = d.get("options") or {}
+    options = dict(d.get("options") or {}, add_to="")
 
     def fn(log, progress):
         progress(0.02, "Recherche des dernières nouvelles")
@@ -581,12 +694,15 @@ PREVIEW_LOCK = threading.Lock()
 def preview_voice():
     name = (request.get_json(force=True) or {}).get("name", "")
     voice = next((v for v in voices.load_voices() if v["name"] == name), None)
-    if not voice:
+    if not voice or not voice["enabled"]:
         abort(404)
+    if voice["engine"] == "piper" and not tts.PiperEngine().voice_ok(voice):
+        return jsonify(error="Voix à installer dans Réglages"), 400
     who = voice["name"].split(" (")[0]
     text = (f"[excited] Bonjour, je suis {who} ! [laughs] Voici votre résumé tech et IA du jour."
             if voice["engine"] == "elevenlabs" else f"Bonjour, je suis {who}. Voici votre résumé tech et IA du jour.")
-    digest = hashlib.md5(json.dumps(voice, sort_keys=True).encode()).hexdigest()[:12]
+    text = voices.preview_text(voice, text)
+    digest = hashlib.md5(json.dumps([voice, text, 2], sort_keys=True).encode()).hexdigest()[:12]
     out = os.path.join(CACHE_DIR, "previews", f"{voice['engine']}_{digest}.wav")
     if not os.path.exists(out):
         with PREVIEW_LOCK:
@@ -596,6 +712,8 @@ def preview_voice():
                 ok, why = engine.available()
                 if not ok:
                     return jsonify({"error": why}), 400
+                if not engine.voice_ok(voice):
+                    return jsonify(error="Modèle à télécharger dans Réglages → Voix"), 400
                 pcm, _ = engine.synth(voice, text)
             except Exception as e:  # noqa: BLE001
                 return jsonify({"error": str(e)}), 500
@@ -686,6 +804,74 @@ def voices_dir_info():
             "exists": os.path.isdir(d), "bytes": size, "files": files}
 
 
+@app.get("/api/voice-models")
+def voice_models():
+    with voice_store.LOCK:
+        items = voice_store.catalog() + voice_sources.catalog()
+        return jsonify(items=items, folder=paths.voices_dir(), shared=paths.voices_dir() != paths.VOICES_DIR,
+                       checked=voice_store.LAST_CHECK)
+
+
+@app.post("/api/voice-models/refresh")
+def refresh_models():
+    data = request.get_json() or {}
+    repo = data.get("repo", "").strip()
+    force = data.get("force") is True
+
+    def refresh(log, progress):
+        errors, added = [], 0
+        if not repo:
+            progress(.1, "Catalogue officiel Piper")
+            try:
+                added += voice_store.refresh(force)
+            except (OSError, ValueError, KeyError, TypeError):
+                errors.append("Piper officiel")
+        progress(.4, "Dépôts communautaires")
+        try:
+            count, failures = voice_sources.refresh(force, repo)
+            added += count
+            errors.extend(failures)
+        except (OSError, KeyError, ValueError, TypeError):
+            if repo:
+                raise ValueError("Dépôt introuvable ou sans nouveau modèle compatible.") from None
+            errors.append("communauté")
+        return {"added": added, "errors": errors}
+
+    return jsonify(job=submit(refresh, parallel=True))
+
+
+@app.post("/api/voice-models/<key>")
+def change_model(key):
+    data = request.get_json() or {}
+    action = data.get("action")
+    community = key.startswith("hf-")
+    known = any(m["id"] == key for m in voice_sources.catalog()) if community else key in voice_store.MODELS
+    if not known or action not in ("install", "delete", "enable", "disable"):
+        return jsonify(error="Modèle ou action inconnue"), 400
+    if action == "delete" and data.get("confirm") != key:
+        return jsonify(error="Confirmation requise pour supprimer ce modèle."), 400
+    folder = data.get("folder")
+
+    def change(log, progress):
+        progress(0, "Préparation")
+        if key != voice_store.MG and not community and folder != paths.voices_dir():
+            raise ValueError("Le dossier des voix a changé. Actualise le catalogue.")
+        if action == "install":
+            (voice_sources if community else voice_store).install(key, progress)
+        else:
+            with PREVIEW_LOCK:
+                if action == "delete":
+                    if community:
+                        voice_sources.remove(key)
+                    else:
+                        voice_store.remove(key, str(voice_store.MG_DIR) if key == voice_store.MG else folder)
+                else:
+                    voice_store.set_enabled(key, action == "enable")
+        return {"ok": True}
+    # La file de rendu empêche la suppression pendant la synthèse d'une vidéo.
+    return jsonify(job=submit(change))
+
+
 @app.get("/api/voices-dir")
 def voices_dir_get():
     return jsonify(voices_dir_info())
@@ -693,6 +879,11 @@ def voices_dir_get():
 
 @app.post("/api/voices-dir")
 def voices_dir_set():
+    with voice_store.LOCK:
+        return _set_voices_dir()
+
+
+def _set_voices_dir():
     """{path, move} : move=True déplace les voix actuelles (sans doublon), sinon utilise le dossier tel quel.
     path vide = revenir au dossier voices/ du projet."""
     body = request.get_json(force=True) or {}

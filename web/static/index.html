@@ -108,6 +108,12 @@
             </div>
           </div>
 
+          <div class="console-group">
+            <div class="field"><label for="script-lang">Langue du script</label><select id="script-lang"></select></div>
+            <div class="field"><label for="translate">Langue principale</label><select id="translate"></select></div>
+            <div id="language-options"></div>
+          </div>
+
           <details class="console-group more">
             <summary>Plus de réglages</summary>
             <div class="grid2">
@@ -118,8 +124,7 @@
                 <select id="resolution"><option value="720">720p (rapide)</option><option value="1080">1080p (HD)</option></select></div>
               <div class="field"><label for="cover">Slide d'ouverture</label>
                 <select id="cover"><option value="mosaic">Mosaïque des sujets</option><option value="summary">Sommaire (liste numérotée)</option><option value="first">Image du 1er sujet</option><option value="ai">Image générée par IA</option><option value="none">Fond du thème</option></select></div>
-              <div class="field"><label for="translate">Langue</label>
-                <select id="translate"><option value="">Langue du script</option><option value="fr">Français</option><option value="en">Anglais (traduction auto)</option><option value="es">Espagnol (traduction auto)</option><option value="de">Allemand (traduction auto)</option></select></div>
+
             </div>
             <div class="field"><label for="music_volume">Volume de la musique</label><input type="range" id="music_volume" min="0.05" max="0.8" step="0.05"></div>
             <div class="toggles">
@@ -200,7 +205,7 @@
 
   <!-- ============================== MES VIDÉOS ============================== -->
   <section class="tab-page" id="tab-history">
-    <div class="chyron"><h1>Mes vidéos</h1><p>Publier prépare un texte adapté à chaque réseau. Refaire garde la même musique et les mêmes couleurs.</p></div>
+    <div class="chyron"><h1>Mes vidéos</h1><p>Traduire crée de nouvelles versions à partir du script et des médias sauvegardés. La vidéo originale reste disponible.</p></div>
     <div class="history-grid" id="history"></div>
   </section>
 
@@ -239,6 +244,32 @@
 
         <section class="set-section" id="set-voices">
           <h2>Voix</h2>
+          <div class="set-row stacked" id="voice-library">
+            <div class="set-label"><b>Catalogue de voix locales</b>
+              <p>Recherche automatique à l’ouverture, au plus une fois par jour. Seuls les modèles choisis sont téléchargés. Vérifie la licence sur la fiche du dépôt avant publication.</p>
+            </div>
+            <div class="set-control">
+              <div class="model-filters">
+                <input type="search" id="model-search" aria-label="Chercher une voix" placeholder="Langue, pays, modèle, auteur…">
+                <select id="model-language" aria-label="Langue du catalogue"><option value="">Toutes les langues</option></select>
+                <select id="model-engine" aria-label="Moteur"><option value="">Tous les moteurs</option><option value="piper">Piper</option><option value="mgvoca">MG-Voca</option><option value="mms">MMS-TTS</option></select>
+                <select id="model-state" aria-label="Disponibilité"><option value="">Tous les modèles</option><option value="installed">Installés</option><option value="missing">À télécharger</option></select>
+              </div>
+              <div class="model-actions">
+                <span id="model-count" class="muted small"></span>
+                <button class="btn tiny" id="model-refresh">Actualiser</button>
+              </div>
+              <details class="model-repo">
+                <summary>Ajouter un dépôt Hugging Face</summary>
+                <p class="hint">Indique un dépôt public de confiance. Actucast reconnaît les configurations ONNX compatibles Piper, MG-Voca et MMS-TTS. Aucun script du dépôt ne sera exécuté.</p>
+                <div class="row"><input id="model-repo" aria-label="Dépôt Hugging Face" placeholder="auteur/nom-du-modèle"><button id="model-add" class="btn tiny">Rechercher</button></div>
+              </details>
+              <div class="hint" id="model-status" role="status"></div>
+              <div id="model-results"></div>
+              <p class="hint">MG-Voca utilise les enregistrements Afrivoice Malagasy de Digital Umuganda (CC BY 4.0), rééchantillonnés, filtrés, alignés et transcrits, ainsi que tiny-voca (Apache 2.0). Les voix sont expérimentales. Les volontaires n’ont pas signé d’autorisation spécifique pour un produit vocal.</p>
+            </div>
+          </div>
+
           <div class="set-row">
             <div class="set-label"><b>ElevenLabs</b><p>Voix avec émotions, payant et optionnel. Sans clé, MeloTTS puis Piper sont utilisés : gratuits, en local.</p></div>
             <div class="set-control">
@@ -266,7 +297,7 @@
             </div>
           </div>
           <div class="set-row stacked">
-            <div class="set-label"><b>Voix disponibles</b><p>▶ pour écouter. Les extraits ElevenLabs consomment quelques crédits. Active ou désactive les voix dans voices.json.</p></div>
+            <div class="set-label"><b>Autres moteurs</b><p>Les extraits ElevenLabs consomment quelques crédits. Les voix locales téléchargées sont dans le catalogue.</p></div>
             <div class="set-control" id="voices-list"></div>
           </div>
         </section>

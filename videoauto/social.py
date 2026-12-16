@@ -65,7 +65,7 @@ ITEM = {"type": "object", "properties": {
     "required": ["title", "text", "hashtags", "comment"]}
 SCHEMA = {"type": "object", "properties": {k: ITEM for k in PLATFORMS}, "required": list(PLATFORMS)}
 
-LANGS = {"fr": "français", "en": "anglais", "es": "espagnol", "de": "allemand"}
+LANGS = {"fr": "français", "en": "anglais", "es": "espagnol", "de": "allemand", "it": "italien", "pt": "portugais", "mg": "malgache"}
 
 
 def _path(entry):
