@@ -147,7 +147,13 @@ L'IA n'intervient que pour écrire : le script, les textes des réseaux et les t
 
 ### Créer une vidéo multilingue
 
-Dans **Créer**, indique la langue du script, choisis la langue principale, puis clique sur les langues supplémentaires.
+Dans **Créer**, indique la langue du script, choisis la langue principale, puis utilise **+ Ajouter une langue**.
+Pour chaque langue cible, clique sur **Éditer**. Le texte original apparaît au-dessus de chaque champ.
+Tu peux saisir la traduction toi-même, utiliser le traducteur gratuit du navigateur si la paire de langues est
+disponible (un téléchargement peut être nécessaire), ou demander une traduction aux rédacteurs configurés.
+**Enregistrer cette version** conserve le texte dans le brouillon de ce navigateur. Le rendu réutilise ce texte
+sans redemander de traduction. Si tu modifies le script source, relis et enregistre de nouveau chaque version.
+
 Dans **Mes vidéos → Traduire**, choisis les langues et les formats à partir du projet sauvegardé. Pour obtenir uniquement
 une version anglaise, choisis l’anglais comme langue principale et laisse les langues supplémentaires vides.
 
@@ -166,7 +172,7 @@ L’aperçu rapide couvre la langue principale. **Actu auto** conserve la langue
 ouvre son script dans **Créer** ou sa vidéo dans **Mes vidéos**. La publication YouTube intégrée joint uniquement le SRT
 principal au format 16:9. Vérifie la prise en charge des pistes supplémentaires sur chaque plateforme avant diffusion.
 
-La traduction utilise les rédacteurs configurés. La synthèse demande une voix compatible pour chaque langue parlée.
+Les versions sans traduction enregistrée utilisent les rédacteurs configurés. La synthèse demande une voix compatible pour chaque langue parlée.
 Ces services peuvent consommer des crédits. Les vidéos terminées restent dans l’historique si une autre version échoue.
 Pour relancer les tests locaux avec FFmpeg et sans requête IA, utilise `.venv/bin/python -m unittest discover -s tests -v`.
 
@@ -203,6 +209,12 @@ Chaque vidéo a son dossier `output/<date>_<nom>/` :
 | `sources/` | copie du projet, pour « Refaire » et « Modifier » |
 
 ## Actu automatique
+
+Coche **Recherche et script sans IA** pour utiliser directement les flux RSS sans appeler de rédacteur.
+Ce mode sert aussi de secours en cas de quota épuisé. Il ajoute une introduction et une conclusion en français
+autour des sujets disponibles. Les extraits conservent la langue des articles. Si le nombre de sujets est
+insuffisant, élargis la période. Si tu avais choisi une autre langue, ouvre la traduction dans **Créer** avant
+le rendu. Les réglages des images et des voix restent indépendants.
 
 - **Thèmes fournis** : `tech_ia` (11 sites FR et EN), `science`, `jeux_video`. Pour créer le tien, copie un fichier de
   `topics/` et change le nom, la description, les mots-clés et les flux RSS.

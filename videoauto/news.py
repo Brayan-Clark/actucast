@@ -117,29 +117,34 @@ def llm_queries(subject, writers=None, models=None, log=print):
         return []
 
 
-def find_custom(subject, hours, writers=None, models=None, log=print):
-    """Essaie plusieurs formulations du sujet libre jusqu'à trouver des articles. Renvoie (topic, groupes)."""
-    tried = []
-
-    def attempt(query, h):
-        key = (query.lower(), h)
-        if key in tried:
-            return None, []
-        tried.append(key)
-        topic = custom_topic(subject, query, h)
-        return topic, collect(topic, h, log)
-
-    for q in subject_queries(subject)[:1]:
-        topic, groups = attempt(q, hours)
-        if groups:
-            return topic, groups
-    log("   aucun article avec ces mots : l'IA reformule le sujet")
-    for q in llm_queries(subject, writers, models, log) + subject_queries(subject)[1:]:
-        for h in (hours, max(hours, 24 * 7)):
-            topic, groups = attempt(q, h)
-            if groups:
-                return topic, groups
-    return custom_topic(subject, hours=hours), []
+def find_custom(subject, hours, writers=None, models=None, log=print, target=3, simple=False):
+    topic = custom_topic(subject, hours=hours)
+    groups = collect(topic, hours, log)
+    if len(groups) >= target:
+        return topic, groups
+    articles = [a for g in groups for a in g["items"]]
+    seen = {a["link"] for a in articles}
+    titles = {a["title"].casefold() for a in articles}
+    ignore = {w for k in topic["keywords"] for w in words(k)}
+    original_queries = subject_queries(subject)
+    queries = original_queries.copy()
+    if not groups and not simple:
+        queries += llm_queries(subject, writers, models, log)
+    for query in list(dict.fromkeys(queries))[1:]:
+        for group in collect(custom_topic(subject, query, hours), hours, log):
+            for article in group["items"]:
+                title = article["title"].casefold()
+                if article["link"] in seen or title in titles:
+                    continue
+                if query in original_queries and ignore and not ignore.intersection(words(title + " " + article["summary"])):
+                    continue
+                seen.add(article["link"])
+                titles.add(title)
+                articles.append(article)
+        groups = cluster(articles, ignore)
+        if len(groups) >= target:
+            break
+    return topic, groups
 
 
 # ---------------------------------------------------------------- réseau
@@ -257,9 +262,8 @@ def cluster(articles, ignore=frozenset()):
         wa = words(title) - ignore
         for g in groups:
             wg = g["words"]
-            if wa and wg and len(wa & wg) / min(len(wa), len(wg)) >= 0.5:
+            if wa and (wa == wg or len(wa & wg) >= max(2, 0.5 * max(len(wa), len(wg)))):
                 g["items"].append(a)
-                g["words"] = wg | wa
                 break
         else:
             groups.append({"items": [a], "words": set(wa)})
@@ -501,6 +505,8 @@ def fallback_script(topic, groups, n_stories):
             if len(body) + len(s) > 450:
                 break
             body += " " + s
+        if not body and text:
+            body = text[0][:450].rsplit(" ", 1)[0] + "…"
         slides.append({"title": " ".join(a["title"].split()[:4]), "text": (a["title"] + ". " + body).strip(),
                        "sources": [i]})
     slides.append({"title": "À demain", "text": "C'est tout pour aujourd'hui. Les liens sont dans la description. À demain !",
@@ -510,10 +516,10 @@ def fallback_script(topic, groups, n_stories):
 
 
 def build(topic_key=None, *, subject=None, hours=48, stories=None, lang="fr", images="source", emotions=False,
-          search="auto", writers=None, models=None, out_dir=None, log=print):
+          search="auto", writers=None, models=None, out_dir=None, log=print, simple=False):
     """Fait tout jusqu'au script.json. Renvoie le chemin du script.json créé."""
     if subject:
-        topic, groups = find_custom(subject, hours, writers, models, log)
+        topic, groups = find_custom(subject, hours, writers, models, log, int(stories or 3), simple)
     else:
         topic = load_topic(topic_key)
         groups = collect(topic, hours, log)
@@ -538,7 +544,7 @@ def build(topic_key=None, *, subject=None, hours=48, stories=None, lang="fr", im
         log(f"   {i}. [{a['source']}] {a['title'][:90]}")
 
     web_notes, web_links = None, []
-    if search in ("auto", True, "on") and llm.available(writers):
+    if not simple and search in ("auto", True, "on") and llm.available(writers):
         from .cards import date_fr as _d
         web_notes, web_links = llm.web_search(
             f"Nous sommes le {_d()}. Quelles sont les actualités les plus importantes des dernières {hours} heures "
@@ -566,7 +572,7 @@ def build(topic_key=None, *, subject=None, hours=48, stories=None, lang="fr", im
     today = datetime.date.today()
     from .cards import date_fr
     data, writer = None, "simple"
-    if llm.available(writers):
+    if not simple and llm.available(writers):
         log("✍️  Écriture du script")
         try:
             data, writer = llm.call_json(
@@ -576,9 +582,17 @@ def build(topic_key=None, *, subject=None, hours=48, stories=None, lang="fr", im
         except llm.LLMError as e:
             log(f"   ⚠️  {e} → script simple fait à partir des résumés")
     else:
-        log("   ⚠️  ni gemini-api ni Claude Code → script simple fait à partir des résumés")
+        log("   Script sans IA à partir des articles")
+    if data and len(data.get("slides") or []) < min(n_stories, len(stories_list)) + 2:
+        log("   Script trop court pour les sujets disponibles → utilisation des résumés")
+        data = None
     if not data or not data.get("slides"):
         writer = "simple"
+        count = min(n_stories, len(stories_list))
+        log(f"   {count}/{n_stories} sujets disponibles" + (" — élargis la période pour en trouver plus" if count < n_stories else ""))
+        if lang != "fr":
+            log("   Script simple en français. Traduis-le dans Créer.")
+            lang = "fr"
         data = fallback_script(topic, [{"items": [a]} for a in stories_list], n_stories)
 
     # dossier du projet
@@ -624,11 +638,12 @@ def build(topic_key=None, *, subject=None, hours=48, stories=None, lang="fr", im
         "name": topic["key"], "lang": lang, "topic": topic["key"], "sources": sources,
         "options": {k: v for k, v in {"theme": topic.get("theme"), "ai_images": True if images == "ai" else None}.items() if v},
         "generated": {"date": datetime.datetime.now().isoformat(timespec="seconds"), "hours": hours,
-                      "writer": writer},
+                      "writer": writer, "requested_stories": n_stories},
         "slides": slides,
     }
     path = os.path.join(out_dir, "script.json")
-    json.dump(project, open(path, "w", encoding="utf-8"), ensure_ascii=False, indent=2)
+    with open(path, "w", encoding="utf-8") as handle:
+        json.dump(project, handle, ensure_ascii=False, indent=2)
     log(f"📝 Script : {os.path.relpath(path, ROOT)} ({len(slides)} slides, {len(sources)} sources)")
     return path
 
@@ -663,6 +678,11 @@ def translate_project(project, lang, outro=("À demain !", "Abonne-toi pour ne r
               "La narration est lue par une synthèse vocale : nombres et sigles en toutes lettres. "
               "Adapte aussi les hashtags au public cible, en gardant le #. Les champs vides restent vides.\n\n" + json.dumps(src, ensure_ascii=False, indent=1))
     out, _ = llm.call_json(prompt, TRANSLATE_SCHEMA, writers=writers, models=models, log=log)
+    return apply_translation(project, lang, out, outro)
+
+
+def apply_translation(project, lang, out, outro):
+    src = dict(project, outro_title=outro[0], outro_subtitle=outro[1])
     if not isinstance(out, dict) or not isinstance(out.get("slides"), list) or len(out["slides"]) != len(project["slides"]):
         raise llm.LLMError("la traduction n'a pas le même nombre de slides")
     def check_fields(original, translated, fields):

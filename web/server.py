@@ -101,7 +101,7 @@ def render_fn(project, options, group=None):
     def fn(log, progress):
         start = time.monotonic()
         cfg = proj.load_config()
-        opts = {k: v for k, v in options.items() if k not in ("translate", "languages", "language_mode")}
+        opts = {k: v for k, v in options.items() if k not in ("translate", "languages", "language_mode", "translations")}
         settings = render.merge_options(cfg, project, dict(opts, lang=source))
         proj.validate(project)
         narrate = settings["mode"] == "voice" and any(tts.clean(s["text"]) for s in project["slides"])
@@ -122,6 +122,10 @@ def render_fn(project, options, group=None):
             progress(0.12 * i / len(codes), f"Traduction · {lang.upper()}")
             original = dict(project, title=project.get("title") or settings["title"],
                             hashtags=project.get("hashtags") or settings["hashtags"])
+            if lang in options.get("translations", {}):
+                scripts[lang] = news.apply_translation(
+                    original, lang, options["translations"][lang], (settings["outro_title"], settings["outro_subtitle"]))
+                continue
             scripts[lang] = news.translate_project(
                 original, lang, (settings["outro_title"], settings["outro_subtitle"]),
                 writers=cfg.get("writers"), models=cfg.get("llm_models"), log=log)
@@ -263,7 +267,7 @@ def meta():
         themes.append({"key": t, "name": d["name"], "colors": [p[2] for p in d["palettes"]], "bg": d["palettes"][0][0]})
     defaults = {**render.DEFAULTS, **{k: v for k, v in cfg.items() if not k.startswith("_")}}
     return jsonify({
-        "defaults": defaults, "themes": themes, "transitions": TRANSITIONS, "voices": voices.catalog(engines),
+        "languages": sorted(multilingual.ISO), "defaults": defaults, "themes": themes, "transitions": TRANSITIONS, "voices": voices.catalog(engines),
         "ai_images": ai_images.available(cfg), "image_gen": ai_images.status(cfg), "logo": os.path.exists(os.path.join(ASSETS_DIR, "logo.png")),
         "elevenlabs_key": bool(engines["elevenlabs"].key),
         "hyperframes": dict(zip(("ok", "reason"), hyper.available())),
@@ -402,6 +406,26 @@ def build_project(data):
             **{k: data[k] for k in ("hook", "youtube_title", "sources", "lang") if data.get(k)}}
 
 
+@app.post("/api/translate")
+def api_translate():
+    data = request.get_json(force=True)
+    cfg = proj.load_config()
+    try:
+        project = proj.validate(build_project(data))
+        lang = data.get("target")
+        multilingual.selection(project.get("lang") or "fr", {"languages": [lang]})
+        settings = render.merge_options(cfg, project, {})
+        project["title"] = project["title"] or settings["title"]
+        translated = news.translate_project(project, lang, (settings["outro_title"], settings["outro_subtitle"]),
+                                            writers=cfg.get("writers"), models=cfg.get("llm_models"))
+        fields = ("title", "youtube_title", "hook", "description", "hashtags")
+        return jsonify({**{k: translated.get(k) for k in fields}, **translated["options"],
+                        "slides": [{k: slide.get(k, "") for k in ("title", "text", "highlight")}
+                                   for slide in translated["slides"]]})
+    except (ValueError, llm.LLMError) as exc:
+        return jsonify(error=str(exc)), 400
+
+
 @app.post("/api/render")
 def api_render():
     data = request.get_json(force=True)
@@ -415,6 +439,8 @@ def api_render():
 def queue_web_render(project, options, group=None):
     if not isinstance(options, dict):
         return jsonify(error="Options invalides"), 400
+    if not isinstance(options.get("translations", {}), dict):
+        return jsonify(error="Traductions invalides"), 400
     if options.get("theme") and options["theme"] not in theme.list_themes():
         return jsonify(error="Thème inconnu"), 400
     # Seule la route dédiée peut écrire dans un rendu existant.
@@ -511,16 +537,26 @@ def api_news():
     def fn(log, progress):
         progress(0.02, "Recherche des dernières nouvelles")
         path = news.build(None if d.get("subject") else d["topic"], subject=(d.get("subject") or "").strip() or None,
-                          hours=int(d.get("hours") or ncfg.get("hours", 48)), stories=d.get("stories") or None,
+                          simple=bool(d.get("simple")), hours=int(d.get("hours") or ncfg.get("hours", 48)), stories=d.get("stories") or None,
                           lang=d.get("lang") or "fr", images=d.get("images") or ncfg.get("images", "source"),
                           emotions="elevenlabs" in (cfg.get("engines") or [])[:1],
                           search=ncfg.get("search", "auto") if d.get("search", True) else "off",
                           writers=cfg.get("writers"), models=cfg.get("llm_models"), log=log)
         p = proj.load(path)
-        if not d.get("auto"):
-            return {"project": project_ui(p), "script": os.path.relpath(path, ROOT)}
+        notice = ""
+        generated = p.get("generated", {})
+        if generated.get("writer") == "simple":
+            actual = len(p["slides"]) - 2
+            requested = generated["requested_stories"]
+            notice = f"Script sans IA · {actual}/{requested} sujets"
+            if actual < requested:
+                notice += " · Élargis la période pour en chercher davantage."
+        if not d.get("auto") or p.get("lang") != (d.get("lang") or "fr"):
+            return {"project": project_ui(p, notice=notice), "script": os.path.relpath(path, ROOT)}
         progress(0.1, "Script prêt, fabrication de la vidéo")
         entry = render.render(p, options, progress=lambda f, m: progress(0.1 + 0.85 * f, m), log=log)
+        if notice:
+            entry.setdefault("warnings", []).append(notice)
         if d.get("publish") and not entry.get("preview"):
             progress(0.96, "Publication YouTube")
             entry["published"] = publish.publish_entry(entry["id"], privacy=d.get("privacy") or

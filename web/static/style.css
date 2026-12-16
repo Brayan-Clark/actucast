@@ -109,7 +109,7 @@ input[type=range] { width: 100%; accent-color: var(--bandeau); }
 /* ---------- Créer ---------- */
 .layout { display: grid; grid-template-columns: minmax(0, 1fr) 410px; gap: 28px; align-items: start; }
 @media (max-width: 1080px) { .layout { grid-template-columns: 1fr; } .panel { position: static !important; max-height: none !important; } }
-.panel { position: sticky; top: 76px; display: flex; flex-direction: column; gap: 14px; max-height: calc(100vh - 92px); overflow-y: auto; padding-right: 2px; scrollbar-width: thin; }
+.panel { position: sticky; top: 76px; display: flex; flex-direction: column; gap: 14px; padding-right: 2px; }
 .console { background: var(--regie); border: 1px solid var(--cable); border-radius: var(--r-l); padding: 18px; }
 .console-group { padding-bottom: 6px; margin-bottom: 14px; border-bottom: 1px solid var(--cable); }
 .console-group.more { padding-bottom: 12px; }
@@ -376,3 +376,4 @@ button.tag.add:disabled { cursor: progress; color: var(--bandeau); border-color:
 .model .pill { margin-left: 6px; }
 .model select { max-width: 360px; min-width: 0; }
 .voice-needed { color: var(--bandeau); margin: 5px 0; }
+.translation-fields { display: grid; gap: 12px; margin-bottom: 16px; }

@@ -364,7 +364,7 @@ function applyImport(data, replace = true) {
   state.slides = replace ? slides : state.slides.concat(slides);
   if (data.title) state.title = data.title;
   if (data.hashtags?.length) state.hashtags = data.hashtags.join(" ");
-  if (replace) Object.assign(state, { description: "", hook: "", youtube_title: "", sources: [], lang: "" });
+  if (replace) Object.assign(state, { translations: {}, description: "", hook: "", youtube_title: "", sources: [], lang: "" });
   for (const k of ["hook", "youtube_title", "lang", "description"]) if (data[k]) state[k] = data[k];
   if (data.sources?.length) state.sources = data.sources;
   syncHeader();
@@ -409,7 +409,7 @@ $("#btn-paste").addEventListener("click", () => {
 $("#btn-clear").addEventListener("click", async () => {
   if (!state.slides.length || !(await confirmBox("Vider tous les slides ?", "Vider"))) return;
   state.slides = [];
-  Object.assign(state, { title: "", description: "", hook: "", youtube_title: "", sources: [], lang: "" });
+  Object.assign(state, { translations: {}, title: "", description: "", hook: "", youtube_title: "", sources: [], lang: "" });
   syncHeader();
   syncLanguages();
   saveDraft();
@@ -449,6 +449,105 @@ function languageList(codes) {
   return codes.map(code => `<option value="${esc(code)}">${esc(LANGS[code] || code)}</option>`).join("");
 }
 
+function sourceScript() {
+  const {title, hook, description, youtube_title, hashtags, slides, lang} = payload();
+  return {lang: lang || "fr", title: title || META.defaults.title, hook, description, youtube_title,
+    hashtags: (hashtags || "").split(/[ ,]+/).filter(Boolean),
+    outro_title: META.defaults.outro_title, outro_subtitle: META.defaults.outro_subtitle,
+    slides: slides.map(({title, text, highlight}) => ({title, text, highlight}))};
+}
+
+function editTranslation(code) {
+  const src = sourceScript();
+  if (!src.slides.length) return toast("Ajoute un slide avant de traduire.", true);
+  const key = JSON.stringify(src);
+  const saved = state.translations?.[code];
+  const body = modal(`<h3>Script · ${esc(LANGS[code])}</h3>
+    <p class="hint">Modifie le texte à la main ou préremplis les champs. La traduction du navigateur est gratuite si disponible et peut télécharger un modèle.</p>
+    <div class="row"><button class="btn local">Navigateur · gratuit</button>
+    <button class="btn online">IA configurée · crédits possibles</button></div>
+    <p role="status"></p><form><div class="translation-fields"></div>
+    <button class="btn primary">Enregistrer cette version</button></form>`);
+  const status = $('[role="status"]', body), form = $("form", body);
+  const fields = $(".translation-fields", body);
+  let version;
+  function populate(data) {
+    version = structuredClone(src);
+    fields.replaceChildren();
+    function field(original, target, translated, name, label) {
+      const value = original[name] || "";
+      const el = document.createElement("label");
+      el.className = "field";
+      el.innerHTML = `<b>${esc(label)}</b><span class="muted small">${esc(value)}</span><textarea rows="${name === "text" ? 4 : 2}"></textarea>`;
+      const input = $("textarea", el);
+      input.value = target[name] = translated?.[name] ?? value;
+      input.required = !!value.trim();
+      input.oninput = () => { target[name] = input.value.trim(); };
+      fields.append(el);
+    }
+    if (data?.hashtags) version.hashtags = data.hashtags;
+    for (const [k,label] of Object.entries({title:"Titre",hook:"Accroche",youtube_title:"Titre YouTube",description:"Description"}))
+      field(src, version, data, k, label);
+    src.slides.forEach((slide,i) => {
+      for (const [k,label] of Object.entries({title:"Titre",text:"Narration",highlight:"Mise en avant"}))
+        field(slide, version.slides[i], data?.slides?.[i], k, `Slide ${i+1} · ${label}`);
+    });
+    field(src, version, data, "outro_title", "Fin · titre");
+    field(src, version, data, "outro_subtitle", "Fin · sous-titre");
+  }
+  populate(saved?.script);
+  if (saved && saved.key !== key) status.textContent = "Le script source a changé. Vérifie chaque slide avant d’enregistrer.";
+  async function fill(local) {
+    if ((saved || form.dataset.dirty) && !window.confirm("Remplacer les textes affichés par une nouvelle traduction ?")) return;
+    status.textContent = "Traduction en cours…";
+    $$("button, textarea", body).forEach(el => el.disabled = true);
+    let translator;
+    try {
+      if (!local) {
+        populate(await postJSON("/api/translate", {...payload(), target:code}));
+      } else {
+        if (!window.Translator) throw Error("Traduction locale indisponible dans ce navigateur. Tu peux saisir le texte manuellement.");
+        translator = await window.Translator.create({sourceLanguage:src.lang, targetLanguage:code});
+        const result = structuredClone(src);
+        for (const obj of [result, ...result.slides]) {
+          for (const [k,v] of Object.entries(obj)) {
+            if (k === "lang" || typeof v !== "string" || !v.trim()) continue;
+            const parts = v.split(/(\[[^\]]+\])/g);
+            for (let i=0; i<parts.length; i+=2) {
+              if (parts[i].trim()) parts[i] = parts[i].replace(parts[i].trim(), await translator.translate(parts[i].trim()));
+            }
+            obj[k] = parts.join("");
+          }
+        }
+        populate(result);
+      }
+      status.textContent = "Relis la traduction puis enregistre-la.";
+      form.dataset.dirty = "1";
+    } catch (err) { status.textContent = err.message; }
+    finally {
+      translator?.destroy();
+      $$("button, textarea", body).forEach(el => el.disabled = false);
+    }
+  }
+  $(".local", body).onclick = () => fill(true);
+  $(".online", body).onclick = () => fill(false);
+  form.oninput = () => { form.dataset.dirty = "1"; };
+  form.onsubmit = e => {
+    e.preventDefault();
+    for (const input of $$("textarea[required]", form)) {
+      if (input.value.trim()) continue;
+      input.focus();
+      status.textContent = "Complète les champs qui contiennent du texte dans le script source.";
+      return;
+    }
+    (state.translations ??= {})[code] = {key, script:version};
+    saveDraft();
+    closeModal();
+    syncLanguages();
+    toast("Version enregistrée dans le brouillon.");
+  };
+}
+
 function languageOptions(root, source, opts, history = false) {
   const main = opts.translate || source;
   const codes = Object.keys(LANGS).filter(code => code !== main);
@@ -456,7 +555,9 @@ function languageOptions(root, source, opts, history = false) {
   const mode = opts.language_mode || "separate";
   const read = opts.mode === "read";
   root.innerHTML = `<div class="field"><label>Langues supplémentaires</label>
-    <div class="chips">${codes.map(code => `<button type="button" data-lang="${code}" aria-pressed="${extra.includes(code)}" class="${extra.includes(code) ? "active" : ""}">${LANGS[code]}</button>`).join("")}</div></div>
+    <select class="add-language" aria-label="Ajouter une langue"></select>
+    <div class="chips selected-languages"></div></div>
+    <div class="chips edit-languages"></div>
     <div class="field ${extra.length ? "" : "hidden"}"><label>Sortie</label>
       <select aria-label="Sortie multilingue">
         <option value="separate">Une vidéo par langue</option>
@@ -464,10 +565,20 @@ function languageOptions(root, source, opts, history = false) {
         <option value="subtitles">Un MP4 · sous-titres multilingues</option>
       </select></div>
     <div class="voice-alerts"></div><div class="track-voices"></div><p class="hint"></p>`;
-  const select = $("select", root);
+  const select = $("select[aria-label='Sortie multilingue']", root);
   select.value = read && mode === "audio" ? "subtitles" : mode;
   function refresh() {
-    const langs = $$("[data-lang].active", root).map(b => b.dataset.lang);
+    const langs = extra;
+    const add = $(".add-language", root);
+    add.innerHTML = '<option value="">+ Ajouter une langue</option>' + languageList(codes.filter(c => !langs.includes(c)));
+    add.onchange = () => {
+      if (add.value) langs.push(add.value);
+      refresh();
+      if (!history) saveDraft();
+    };
+    $(".selected-languages", root).innerHTML = langs.map(c => `<button type="button" class="active" data-lang="${c}">${esc(LANGS[c])} ×</button>`).join("");
+    if (!history) $(".edit-languages", root).innerHTML = [main,...langs].filter(c => c !== source).map(c =>
+      `<button type="button" data-edit="${c}">${state.translations?.[c] ? "✓ " : ""}Éditer · ${esc(LANGS[c])}</button>`).join("");
     opts.languages = langs;
     opts.language_mode = select.value;
     select.parentElement.classList.toggle("hidden", !langs.length);
@@ -512,9 +623,10 @@ function languageOptions(root, source, opts, history = false) {
       ? `${count} fichier${count > 1 ? "s" : ""} MP4. ${note} La traduction et les voix peuvent consommer des crédits.` : "";
   }
   root.onclick = e => {
+    if (e.target.dataset.edit) return editTranslation(e.target.dataset.edit);
     const btn = e.target.closest("[data-lang]");
     if (!btn) return;
-    btn.setAttribute("aria-pressed", btn.classList.toggle("active"));
+    extra.splice(extra.indexOf(btn.dataset.lang), 1);
     refresh();
     if (!history) saveDraft();
   };
@@ -579,11 +691,12 @@ function translateEntry(entry) {
 }
 
 function buildSettings() {
-  for (const group of META.voices) {
-    for (const v of group.voices) {
-      if (v.lang !== "multi" && v.ready && /^[a-z]{2}$/.test(v.lang)) LANGS[v.lang] = langLabel(v.lang);
-    }
-  }
+  for (const code of META.languages.sort((a,b) => langLabel(a).localeCompare(langLabel(b), "fr")))
+    LANGS[code] = langLabel(code);
+  const newsLang = $("#news-lang");
+  const current = newsLang.value;
+  newsLang.innerHTML = languageList(Object.keys(LANGS));
+  newsLang.value = current || "fr";
   const d = META.defaults;
   const o = state.options;
   for (const k of ["mode", "theme", "transitions", "text_style", "resolution", "music_volume", "renderer", "voice_mode", "cover", ...BOOL_OPTS]) if (o[k] === undefined) o[k] = d[k];
@@ -718,9 +831,22 @@ async function generate(preview) {
     const missing = missingVoice(body.lang || "fr",body.options,preview);
     if (missing) return toast(`Choisis une voix en ${langLabel(missing)} ou installe-la dans Réglages → Voix.`,true);
   }
+  const targets = [body.options.translate || body.lang, ...(preview ? [] : body.options.languages || [])];
+  body.options.translations = {};
+  for (const code of targets) {
+    if (!code || code === (body.lang || "fr")) continue;
+    const saved = state.translations?.[code];
+    if (!saved) continue;
+    if (saved.key !== JSON.stringify(sourceScript())) return toast("Source modifiée. Vérifie et enregistre le script en " + LANGS[code] + ".", true);
+    body.options.translations[code] = saved.script;
+  }
   if (preview) body.options.preview = true;
-  if (!preview && body.options.languages?.length && !(await confirmBox(
-    "Générer les versions sélectionnées ? La traduction et la synthèse vocale peuvent consommer des crédits.", "Générer"))) return;
+  const pending = targets.filter(c => c && c !== (body.lang || "fr") && !body.options.translations[c]);
+  if (pending.length && !(await confirmBox(
+    "Traduire automatiquement en " + pending.map(langLabel).join(", ") + " ? Cette action peut consommer des crédits. Pour une version gratuite, choisis Éditer.",
+    "Traduire et générer"))) return;
+  if (!pending.length && !preview && body.options.languages?.length && !(await confirmBox(
+    "Générer les versions sélectionnées ? La synthèse vocale peut consommer des crédits.", "Générer"))) return;
   try {
     const { job } = await postJSON("/api/render", body);
     startJob(job);
@@ -1151,7 +1277,7 @@ async function runNews(auto) {
   if (!auto && state.slides.length && !(await confirmBox("Le script remplacera les slides actuels de l'onglet Créer. Continuer ?", "Continuer"))) return;
   const body = {
     topic: newsTopic, subject, hours: +$("#news-hours").value, stories: +$("#news-stories").value || null,
-    images: $("#news-images").value, lang: $("#news-lang").value, search: $("#news-search").checked,
+    simple: $("#news-simple").checked, images: $("#news-images").value, lang: $("#news-lang").value, search: $("#news-search").checked,
     auto, publish: auto && $("#news-publish").checked, options: renderOptions(),
   };
   // L’actu automatique conserve la langue du script, y compris en cas de publication.
@@ -1171,15 +1297,25 @@ async function runNews(auto) {
       $("#news-log").textContent = j.log.join("\n");
       $("#news-log").scrollTop = 1e9;
     });
-    if (auto) {
+    if (auto && !j.result.project) {
       $("#news-msg").textContent = "✅ Vidéo prête";
       finishJob(j.result);
       $("#progress-card").classList.add("hidden");
       showTab("create");
     } else {
-      applyImport(j.result.project);
-      $("#news-msg").textContent = "✅ Script prêt : relis-le dans l'onglet Créer";
-      showTab("create");
+      if (auto && state.slides.length && !await confirmBox("Vidéo suspendue. Remplacer le brouillon par le script français ?", "Importer")) {
+        $("#news-msg").textContent = "Script français sauvegardé dans " + j.result.script;
+      } else {
+        applyImport(j.result.project);
+        if (j.result.project.lang !== body.lang) {
+          state.options.translate = body.lang;
+          syncLanguages();
+          saveDraft();
+          toast(j.result.project.notice + " · Édite la traduction avant le rendu.", true);
+        } else if (j.result.project.notice) toast(j.result.project.notice);
+        $("#news-msg").textContent = "✅ Script prêt : relis-le dans l'onglet Créer";
+        showTab("create");
+      }
     }
   } catch (e) {
     $("#news-msg").textContent = "❌ " + e.message;
@@ -1187,6 +1323,11 @@ async function runNews(auto) {
   }
   $("#news-script").disabled = $("#news-auto").disabled = false;
 }
+$("#news-simple").onchange = e => {
+  $("#writers-status").classList.toggle("hidden", e.target.checked);
+  $("#news-search").disabled = e.target.checked;
+  if (e.target.checked) $("#news-search").checked = false;
+};
 $("#news-script").addEventListener("click", () => runNews(false));
 $("#news-auto").addEventListener("click", () => runNews(true));
 
@@ -1682,3 +1823,8 @@ document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeModal
   renderSlides();
   refreshStatus();
 })();
+
+const settingsPanel = $(".panel");
+new ResizeObserver(() => {
+  settingsPanel.style.top = `min(76px, calc(100vh - ${settingsPanel.offsetHeight + 16}px))`;
+}).observe(settingsPanel);
