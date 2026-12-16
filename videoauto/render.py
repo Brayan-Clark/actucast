@@ -7,6 +7,7 @@ import urllib.parse
 import random
 import re
 import shutil
+import subprocess
 import time
 
 import numpy as np
@@ -150,15 +151,23 @@ def _render(project, overrides, progress, log, holder):
     slides = [dict(s) for s in project["slides"]]
 
     # ---------- 1. images IA (optionnel)
-    for s in slides:
-        if not s["image"] and s["image_prompt"] and opts["ai_images"]:
-            if not ai_images.available():
-                log("   ⚠️  gemini-api introuvable : slide texte à la place")
-                continue
-            try:
-                s["image"] = ai_images.generate(s["image_prompt"], "16:9", opts["ai_image_model"], log)
-            except (RuntimeError, OSError) as e:
-                log(f"   ⚠️  image IA impossible ({e}) : slide texte à la place")
+    warnings = []
+    wanted = [s for s in slides if not s["image"] and s["image_prompt"]] if opts["ai_images"] else []
+    if wanted and not ai_images.available():
+        warnings.append("Images IA : gemini-api introuvable, slides texte à la place")
+        wanted = []
+    for i, s in enumerate(wanted):
+        try:
+            s["image"] = ai_images.generate(s["image_prompt"], "16:9", opts["ai_image_model"], log)
+        except ai_images.QuotaError as e:
+            warnings.append(f"Images IA : {e}. {len(wanted) - i} slide(s) en texte à la place")
+            break  # même refus pour toutes les suivantes
+        except (RuntimeError, OSError, subprocess.TimeoutExpired) as e:
+            warnings.append(f"Image IA du slide « {s['title'] or s['text'][:30]} » impossible : {e}")
+    if opts["ai_images"] and not wanted and not warnings:
+        log("   ℹ️  Images IA : aucun slide sans image n'a de description d'image")
+    for w in warnings:
+        log(f"   ⚠️  {w}")
 
     # ---------- 2. voix ou timings de lecture
     rep(0.02, "Préparation")
@@ -415,6 +424,8 @@ def _render(project, overrides, progress, log, holder):
                                          "lang", "voice_mode")},
         "youtube_title": project.get("youtube_title") or head_title, "lang": opts["lang"],
     }
+    if opts["ai_images"]:
+        entry["options"]["ai_images"] = True
     if base:
         videos = {**base["videos"], **entry["videos"]}
         order = [f for f in ("16:9", "9:16", "1:1") if f in videos]
@@ -426,6 +437,8 @@ def _render(project, overrides, progress, log, holder):
         entry["render_time"] = round(time.time() - t0)
     else:
         history.add(entry)
+    if warnings:
+        entry = dict(entry, warnings=warnings)  # affiché à la fin du rendu, pas gardé dans l'historique
     rep(1.0, "Terminé")
     log(f"✅ Terminé en {entry['render_time']}s — {run_dir}")
     return entry

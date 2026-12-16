@@ -517,6 +517,7 @@ function resetGenerate() {
 function finishJob(entry) {
   resetGenerate();
   $("#progress-msg").textContent = `✅ Terminé en ${entry.render_time} s`;
+  if (entry.warnings?.length) toast("⚠️ " + entry.warnings.join(" — "), true);
   showResult(entry, $("#result-card"));
   $("#result-card").classList.remove("hidden");
   $("#result-card").scrollIntoView({ behavior: "smooth", block: "nearest" });
