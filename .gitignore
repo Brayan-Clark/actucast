@@ -4,10 +4,17 @@
 .python/
 .hyperframes/node_modules/
 __pycache__/
-*.pyc
+*.py[cod]
+node_modules/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+*.egg-info/
 
 # --- secrets : ne JAMAIS publier
 .env
+.env.*
+!.env.example
 
 # --- réglages propres à cette machine (dossier des voix…)
 local.json
@@ -32,9 +39,14 @@ assets/logo.png
 music/*
 !music/.gitkeep
 
-# --- système
+# --- éditeurs et système
 .DS_Store
+Thumbs.db
 *.swp
+*~
+.idea/
+.vscode/
+*.log
 
 # Modèles de synthèse locaux facultatifs
 .models/

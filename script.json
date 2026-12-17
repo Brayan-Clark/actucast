@@ -1,26 +1,8 @@
 [
-  {
-    "text": "Bonjour, voici vos Actus des deux à trois derniers jours. On commence par Madagascar, qui a été très chargée cette semaine, puis on passe à l'Afrique, et on finit par le monde.",
-    "image": "images/slide1.png"
-  },
-  {
-    "text": "Premier sujet, Madagascar : le budget deux mille vingt-sept a été adopté dans la nuit du dix au onze décembre, avec vingt-deux amendements. Le texte table sur une croissance de cinq virgule un pour cent en deux mille vingt-sept, et prévoit le recrutement de plus de dix-neuf mille fonctionnaires. Plus de cent quatre-vingt-dix-neuf milliards d'ariary sont prévus pour la CENI, pour le référendum et l'élection présidentielle.",
-    "image": "images/slide2.png"
-  },
-  {
-    "text": "Le point qui va faire parler : la taxe sur le gasoil passe de deux cent vingt-huit à cinq cent trois ariary par litre. C'est un engagement pris avec le FMI, ça doit rapporter plus de deux cent cinquante-sept milliards d'ariary, mais ça va peser sur les prix du transport. Le texte part maintenant à la Haute Cour Constitutionnelle, tant qu'elle ne tranche pas, ce n'est pas encore une loi.",
-    "image": "images/slide2.png"
-  },
-  {
-    "text": "Deuxième sujet, Madagascar : Andry Rajoelina est sorti du silence dimanche treize décembre, pour la première fois depuis sa fuite en octobre deux mille vingt-cinq. En moins d'une semaine, deux affaires ont été rouvertes. Le quatre décembre, mandat d'arrêt dans l'affaire des cinq Boeing livrés à l'Iran. Le huit décembre, quatre mandats d'arrêt dans l'affaire Madarail, pour un détournement présumé de onze millions de dollars. Rajoelina nie tout rôle dans ces affaires.",
-    "image": "images/slide3.png"
-  },
-  {
-    "text": "Troisième sujet, Afrique : au Sénégal, le président Faye a mis en vigueur le budget par décret, après un rejet par cent vingt-six voix contre dix-huit. En Libye, cinq ans après l'annulation des élections, l'inflation a atteint vingt pour cent en octobre. En RDC, le président Tshisekedi annonce une croissance de cinq virgule deux pour cent en deux mille vingt-six, avec une production de cuivre qui doit dépasser trois virgule huit millions de tonnes.",
-    "image": "images/slide4.png"
-  },
-  {
-    "text": "Dernier sujet, Monde : le sommet du G20 s'est tenu à Miami les quatorze et quinze décembre. Vladimir Poutine a fait son grand retour en visioconférence, il a remercié Trump. Zelensky, lui, n'a pas été invité. L'Afrique du Sud, seul membre africain du G20, a été exclue. Seuls le Nigeria et le Kenya étaient invités comme guests. C'est tout pour vos Actus, à la prochaine.",
-    "image": "images/slide5.png"
-  }
+  {"text": "Bonjour, voici vos Actus du quinze au dix-sept décembre. Madagascar d'abord, très chargée, puis l'Afrique, puis le monde.", "image": "images/slide1.png"},
+  {"text": "Premier sujet, Madagascar : le seize décembre, l'État a lancé la construction d'un dépôt stratégique de carburant à Toamasina. L'idée, c'est de sécuriser l'approvisionnement en hydrocarbures. Mais sur les réseaux, les gens posent la question du financement, et du risque pour l'environnement, parce que la nappe phréatique est haute là-bas.", "image": "images/slide2.png"},
+  {"text": "Deuxième sujet, Madagascar : la Gen Z se dit déçue de la transition. Le porte-parole Elliot Randriamandrato dit que les jeunes qui ont fait tomber Rajoelina sont toujours tenus à l'écart, et que les coupures d'électricité ont continué en deux mille vingt-six. La présidentielle est prévue fin deux mille vingt-sept, mais la concertation nationale prend du retard.", "image": "images/slide3.png"},
+  {"text": "Troisième sujet, Madagascar toujours : le dix-sept décembre, le gouvernement a approuvé une politique nationale de sécurité et santé au travail. On compte plus de deux mille deux cents accidents du travail par an. L'objectif, c'est la prévention.", "image": "images/slide3.png"},
+  {"text": "Quatrième sujet, Afrique : quatre cent soixante gendarmes sénégalais, dont quatre-vingt-dix-neuf femmes, vont partir en Centrafrique et en RDC pour l'ONU. En RDC, des contacts discrets ont eu lieu au Sénégal entre majorité et opposition, et une autre initiative est prévue en Afrique du Sud pour rapprocher Tshisekedi et Kabila.", "image": "images/slide4.png"},
+  {"text": "Dernier sujet, Monde : le G20 de Miami s'est terminé le quinze décembre. Trump a dîné deux heures trente avec Xi Jinping. Ils ont parlé intelligence artificielle, commerce et puces. Mais la trêve commerciale expire le dix janvier, et on ne sait toujours pas si elle est prolongée. C'est tout pour vos Actus, à la prochaine.", "image": "images/slide5.png"}
 ]
