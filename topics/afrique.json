@@ -1,0 +1,18 @@
+{
+  "name": "Afrique",
+  "title": "Journal · Afrique",
+  "description": "Actualités, économie et société · Afrique",
+  "keywords": [
+    "Afrique"
+  ],
+  "feeds": [
+    "https://news.google.com/rss/search?q=Afrique+when:7d&hl=fr&gl=FR&ceid=FR:fr",
+    "https://www.bing.com/news/search?q=Afrique&format=rss&setlang=fr&cc=FR"
+  ],
+  "hashtags": [
+    "#Afrique",
+    "#actu"
+  ],
+  "stories": 3,
+  "theme": "minimal"
+}

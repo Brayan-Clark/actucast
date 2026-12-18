@@ -75,5 +75,20 @@
     "shorts": true
   },
   "llm_providers": {},
-  "_aide_llm": "writers = IA qui écrivent les scripts, essayées dans l'ordre. Clés API dans .env (OPENROUTER_API_KEY, OPENAI_API_KEY...). Ajoute un service compatible OpenAI dans llm_providers : {\"nom\": {\"label\": \"...\", \"base_url\": \"https://.../v1\", \"key_env\": \"NOM_API_KEY\", \"model\": \"...\"}}"
+  "_aide_llm": "writers = IA qui écrivent les scripts, essayées dans l'ordre. Clés API dans .env (OPENROUTER_API_KEY, OPENAI_API_KEY...). Ajoute un service compatible OpenAI dans llm_providers : {\"nom\": {\"label\": \"...\", \"base_url\": \"https://.../v1\", \"key_env\": \"NOM_API_KEY\", \"model\": \"...\"}}",
+  "image_gen": {
+    "order": [
+      "pollinations",
+      "gemini",
+      "openai",
+      "xai"
+    ],
+    "off": [
+      "openai",
+      "xai"
+    ],
+    "models": {
+      "openai": "gpt-image-1"
+    }
+  }
 }

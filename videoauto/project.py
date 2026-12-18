@@ -41,12 +41,14 @@ def normalize_slide(raw, base_dir):
     if isinstance(raw, str):
         raw = {"text": raw}
     slide = {
+        "motion": raw.get("motion", ""),
+        "graphic": (raw.get("graphic") or "").strip(), "transition": raw.get("transition"),
         "text": (raw.get("text") or "").strip(),
         "title": (raw.get("title") or "").strip(),
         "image": None,
         "duration": raw.get("duration"),
         "image_prompt": (raw.get("image_prompt") or "").strip(),
-        "highlight": (raw.get("highlight") or "").strip(),   # chiffre / mot-clé mis en avant (rendu HyperFrames)
+        "highlight": (raw.get("highlight") or "").strip(),   # chiffre / mot-clé mis en avant
         "voice": (raw.get("voice") or "").strip() or None,    # voix imposée pour ce slide (dialogue)
         "image_credit": raw.get("image_credit"),
         "sources": raw.get("sources") or [],
@@ -55,6 +57,13 @@ def normalize_slide(raw, base_dir):
     media = raw.get("image") or raw.get("media") or raw.get("video")
     if media:
         slide["image"] = media if os.path.isabs(media) else os.path.normpath(os.path.join(base_dir, media))
+    if raw.get("extras"):
+        if not isinstance(raw["extras"],list) or len(raw["extras"])>5:
+            raise ValueError("Liste de médias invalide")
+        slide["extras"] = [os.path.normpath(os.path.join(base_dir,item)) for item in raw["extras"]]
+        slide["extra_credits"] = raw.get("extra_credits") or []
+    if raw.get("recording"):
+        slide["recording"] = os.path.normpath(os.path.join(base_dir,raw["recording"]))
     if slide["duration"] is not None:
         slide["duration"] = float(slide["duration"])
     return slide
@@ -145,7 +154,9 @@ def validate(project):
     for i, s in enumerate(project["slides"], 1):
         if s["image"] and not os.path.exists(s["image"]):
             errors.append(f"Slide {i} : fichier introuvable -> {s['image']}")
-        if not s["image"] and not s["text"] and not s["title"] and not s["image_prompt"]:
+        if s.get("recording") and not os.path.isfile(s["recording"]):
+            errors.append(f"Slide {i} : prise introuvable")
+        if not s.get("recording") and not s["image"] and not s["text"] and not s["title"] and not s["image_prompt"]:
             errors.append(f"Slide {i} : vide (ni image, ni texte)")
     if errors:
         raise ValueError("\n".join(errors))

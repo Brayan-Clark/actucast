@@ -1,0 +1,18 @@
+{
+  "name": "Madagascar",
+  "title": "Journal · Madagascar",
+  "description": "Actualités, économie et société · Madagascar",
+  "keywords": [
+    "Madagascar"
+  ],
+  "feeds": [
+    "https://news.google.com/rss/search?q=Madagascar+when:7d&hl=fr&gl=FR&ceid=FR:fr",
+    "https://www.bing.com/news/search?q=Madagascar&format=rss&setlang=fr&cc=FR"
+  ],
+  "hashtags": [
+    "#Madagascar",
+    "#actu"
+  ],
+  "stories": 3,
+  "theme": "minimal"
+}

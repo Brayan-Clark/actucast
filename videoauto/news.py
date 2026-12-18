@@ -25,6 +25,7 @@ from . import llm
 from .paths import ROOT
 
 TOPICS_DIR = os.path.join(ROOT, "topics")
+WEB_STORY_LIMIT = 20  # Taille de la liste proposée par Actu auto.
 NEWS_DIR = os.path.join(ROOT, "news")
 UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130 Safari/537.36"
 STOP = set("""le la les un une des du de d l à au aux et ou en dans sur pour par avec sans ce cette ces son sa ses
@@ -39,13 +40,16 @@ def list_topics():
     out = []
     for f in sorted(os.listdir(TOPICS_DIR)) if os.path.isdir(TOPICS_DIR) else []:
         if f.endswith(".json"):
-            d = json.load(open(os.path.join(TOPICS_DIR, f), encoding="utf-8"))
+            with open(os.path.join(TOPICS_DIR, f), encoding="utf-8") as file:
+                d = json.load(file)
             out.append({"key": f[:-5], "name": d.get("name", f[:-5]), "description": d.get("description", ""),
                         "feeds": len(d.get("feeds", [])), "theme": d.get("theme")})
     return out
 
 
 def load_topic(key):
+    if not isinstance(key, str) or not re.fullmatch(r"[a-zA-Z0-9_-]+", key):
+        raise ValueError("Thème invalide")
     path = os.path.join(TOPICS_DIR, f"{key}.json")
     if not os.path.exists(path):
         keys = ", ".join(t["key"] for t in list_topics())
@@ -469,6 +473,8 @@ def build_prompt(topic, stories, web_notes, n_stories, lang, emotions, date_txt)
     web = f"\nCompléments d'une recherche web (à utiliser seulement s'ils concordent) :\n{web_notes}\n" if web_notes else ""
     emo = ("Tu peux ajouter 1 balise d'émotion par slide au maximum, parmi [excited] [laughs] [curious] "
            "[surprised] [sighs], au début d'une phrase." if emotions else "N'ajoute aucune balise entre crochets.")
+    length = (f"environ {max(4, round(topic['seconds']*2.3/(n_stories+2)))} mots par slide, "
+              f"{topic['seconds']} secondes au total" if topic.get("seconds") else "40 à 110 mots")
     return f"""Nous sommes le {date_txt}. Écris le script d'une vidéo d'actualité « {topic['title']} » en {LANG_NAMES.get(lang, lang)}.
 Thème : {topic.get('description', topic['name'])}
 Ton : {topic.get('tone', 'clair et dynamique')}.
@@ -479,7 +485,7 @@ RÈGLES :
 - Choisis les {n_stories} sujets les plus importants et intéressants pour ce thème (évite les promos, bons plans, tests de produits).
 - Uniquement des faits présents dans les articles. N'invente aucun chiffre, date ou nom. En cas de doute, reste général.
 - Structure : 1 slide d'introduction qui annonce les sujets, puis 1 à 2 slides par sujet, puis 1 slide de conclusion courte qui dit au revoir.
-- Chaque slide : "title" court (4 mots max, sans emoji), "text" = narration lue à voix haute (40 à 110 mots), "sources" = numéros des articles utilisés.
+- Chaque slide : "title" court (4 mots max, sans emoji), "text" = narration lue à voix haute ({length}), "sources" = numéros des articles utilisés.
 - La narration sera lue par une synthèse vocale : écris les nombres, pourcentages et sigles difficiles en toutes lettres
   (ex. « trente pour cent », « GPT six point trois », « deux mille vingt-six »). Pas de listes, pas de parenthèses, pas d'URL.
 - Pour chaque sujet, explique ce que c'est, pourquoi ça compte, et un exemple concret pour le spectateur.
@@ -494,10 +500,15 @@ RÈGLES :
 
 def fallback_script(topic, groups, n_stories):
     """Sans Gemini : un slide par sujet, avec le résumé du flux (moins naturel, mais réel)."""
-    slides = [{"title": "Au programme", "text": "Bonjour ! Voici les dernières nouvelles. " +
-               " ".join(f"{['Premier', 'Deuxième', 'Troisième', 'Quatrième', 'Cinquième'][i]} sujet : {g['items'][0]['title']}."
-                        for i, g in enumerate(groups[:n_stories])), "sources": []}]
-    for i, g in enumerate(groups[:n_stories], 1):
+    selected = groups[:n_stories]
+    intro = "Bonjour ! Voici les dernières nouvelles. "
+    if len(selected) > 5:
+        intro += "À la une, " + selected[0]["items"][0]["title"] + ". Commençons ce journal."
+    else:
+        ordinals = ("Premier", "Deuxième", "Troisième", "Quatrième", "Cinquième")
+        intro += " ".join(f"{label} sujet : {g['items'][0]['title']}." for label, g in zip(ordinals, selected))
+    slides = [{"title": "Au programme", "text": intro, "sources": []}]
+    for i, g in enumerate(selected, 1):
         a = g["items"][0]
         text = re.split(r"(?<=[.!?])\s+", (a.get("text") or a["summary"]))
         body = ""
@@ -516,13 +527,22 @@ def fallback_script(topic, groups, n_stories):
 
 
 def build(topic_key=None, *, subject=None, hours=48, stories=None, lang="fr", images="source", emotions=False,
-          search="auto", writers=None, models=None, out_dir=None, log=print, simple=False):
+          search="auto", writers=None, models=None, out_dir=None, log=print, simple=False,
+          selection=None, style=None, seconds=None):
     """Fait tout jusqu'au script.json. Renvoie le chemin du script.json créé."""
-    if subject:
+    if selection:
+        topic, groups = selection
+        stories = len(groups)
+        search = "off"
+    elif subject:
         topic, groups = find_custom(subject, hours, writers, models, log, int(stories or 3), simple)
     else:
         topic = load_topic(topic_key)
         groups = collect(topic, hours, log)
+    if style in ("Journal télévisé", "Documentaire", "Récit dynamique", "Résumé express"):
+        topic = dict(topic, tone=style)
+    if seconds in (30,60,180,300):
+        topic = dict(topic, seconds=seconds)
     n_stories = int(stories or topic.get("stories", 3))
     if not groups:
         raise RuntimeError("Aucun article trouvé. " + (
@@ -530,7 +550,8 @@ def build(topic_key=None, *, subject=None, hours=48, stories=None, lang="fr", im
             else "Essaie une durée plus longue (ex. 72 h)."))
 
     # les meilleurs sujets, et pour chacun l'article principal (+ 1 autre source si possible)
-    candidates = groups[:max(8, n_stories * 3)]
+    # Limiter les lectures supplémentaires pour les longs journaux sans tronquer les sujets demandés.
+    candidates = groups[:max(8, n_stories, min(WEB_STORY_LIMIT, n_stories * 3))]
     stories_list = []
     for g in candidates:  # article principal du sujet : de préférence un lien lisible (pas une redirection Google)
         readable = [a for a in g["items"] if "news.google." not in a["link"]]
@@ -583,6 +604,12 @@ def build(topic_key=None, *, subject=None, hours=48, stories=None, lang="fr", im
             log(f"   ⚠️  {e} → script simple fait à partir des résumés")
     else:
         log("   Script sans IA à partir des articles")
+    if selection and data:
+        cited = {i for slide in (data.get("slides") or [])[1:-1]
+                 for i in (slide.get("sources") or []) if type(i) is int}
+        if not set(range(1, n_stories + 1)).issubset(cited):
+            log("   Sélection incomplète dans le script IA → utilisation des résumés de tous les sujets cochés")
+            data = None
     if data and len(data.get("slides") or []) < min(n_stories, len(stories_list)) + 2:
         log("   Script trop court pour les sujets disponibles → utilisation des résumés")
         data = None
@@ -596,7 +623,7 @@ def build(topic_key=None, *, subject=None, hours=48, stories=None, lang="fr", im
         data = fallback_script(topic, [{"items": [a]} for a in stories_list], n_stories)
 
     # dossier du projet
-    stamp = datetime.datetime.now().strftime("%Y-%m-%d_%H%M")
+    stamp = datetime.datetime.now().strftime("%Y-%m-%d_%H%M%S_%f")
     out_dir = out_dir or os.path.join(NEWS_DIR, f"{stamp}_{topic['key']}")
     img_dir = os.path.join(out_dir, "images")
     os.makedirs(out_dir, exist_ok=True)
@@ -664,6 +691,30 @@ TRANSLATE_SCHEMA = {
 }
 
 
+def translate_fields(fields, lang, writers=None, models=None, source_lang="fr"):
+    """Une section ou une ligne de l’éditeur, sans envoyer le reste du script."""
+    allowed = {"title", "hook", "youtube_title", "description", "text", "highlight", "outro_title", "outro_subtitle"}
+    if (not isinstance(fields, dict) or not fields or not fields.keys() <= allowed
+            or any(not isinstance(v, str) or not v.strip() for v in fields.values())):
+        raise ValueError("Champs à traduire invalides")
+    schema = {"type": "object", "properties": {k: {"type": "string"} for k in fields},
+              "required": list(fields)}
+    prompt = (f"Traduis chaque valeur du {LANG_NAMES.get(source_lang, source_lang)} en {LANG_NAMES.get(lang, lang)} ({lang}). "
+              "Garde les clés, les retours à la ligne et toutes les balises entre crochets intactes. "
+              "Pour la narration (text), écris les nombres et sigles en toutes lettres.\n"
+              + json.dumps(fields, ensure_ascii=False))
+    out, _ = llm.call_json(prompt, schema, writers=writers, models=models)
+    for key, source in fields.items():
+        value = out.get(key) if isinstance(out, dict) else None
+        if not isinstance(value, str) or not value.strip():
+            raise llm.LLMError(f"Traduction incomplète ({key})")
+        if source_lang != lang and len(source.split()) >= 3 and value.strip().casefold() == source.strip().casefold():
+            raise llm.LLMError(f"Le modèle a répété le texte source ({key}). Essaie un autre modèle.")
+        if re.findall(r"\[[^\]]+\]", source) != re.findall(r"\[[^\]]+\]", value):
+            raise llm.LLMError(f"Balises modifiées dans la traduction ({key})")
+    return {k: out[k] for k in fields}
+
+
 def translate_project(project, lang, outro=("À demain !", "Abonne-toi pour ne rien rater"), writers=None, models=None,
                       log=print):
     """Traduit textes, titres et accroche (les balises [émotion] sont gardées telles quelles)."""
@@ -701,7 +752,7 @@ def apply_translation(project, lang, out, outro):
     for k in ("title", "youtube_title", "hook", "description"):
         if out.get(k):
             p[k] = out[k]
-    p["slides"] = [dict(s, title=t.get("title", ""), text=t.get("text", ""), highlight=t.get("highlight", s.get("highlight", "")))
+    p["slides"] = [dict(s, recording=None, voice=None, title=t.get("title", ""), text=t.get("text", ""), highlight=t.get("highlight", s.get("highlight", "")))
                    for s, t in zip(project["slides"], out["slides"])]
     p["lang"] = lang
     opts = dict(p.get("options") or {})

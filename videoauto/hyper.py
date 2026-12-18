@@ -115,7 +115,7 @@ class Composer:
         self.font = theme.get("hf_font") or FONT_FOR_THEME.get(getattr(theme, "key", ""), "Montserrat")
         self.accent = theme.accent
         self.on_accent = "#111111" if lum(theme.accent) > 150 else "#FFFFFF"
-        self.hl = theme.get("highlight", "#FACC15")
+        self.hl = theme.ink("karaoke", theme.get("highlight", "#FACC15"))
         self.html, self.js = [], JS()
         self.n = 0
 
@@ -235,8 +235,10 @@ class Composer:
             fid = f"{sid}f"
             inner += self.backdrop(sid, t0, dur, image_bg=media[1])
             inner += f'<img id="{fid}" class="fill contain" src="{media[0]}" alt="">'
-            if self.opts.get("ken_burns", True):
-                z0, z1 = (1.0, 1.1) if self.rnd.random() < 0.6 else (1.1, 1.0)
+            motion = slide.get("motion") or self.opts.get("ken_burns", True)
+            if motion and motion != "fixed":
+                forward = motion == "in" if motion in ("in","out") else self.rnd.random() < 0.6
+                z0, z1 = (1.0, 1.1) if forward else (1.1, 1.0)
                 dx = self.rnd.choice([-1, 0, 1]) * 2.5 * self.u
                 self.js.fromto(f"#{fid}", {"scale": z0, "x": -dx / 2}, {"scale": z1, "x": dx / 2, "duration": dur,
                                                                         "ease": "none"}, t0)
@@ -244,7 +246,7 @@ class Composer:
                 inner += f'<div class="credit">{esc(slide["image_credit"])}</div>'
         else:  # slide sans image : fond animé + titre en grand
             inner += self.backdrop(sid, t0, dur)
-            if title:
+            if show_title:
                 big, _ = self.kinetic(title, "card-title", t0 + 0.25, 0.07, 0.6)
                 inner += f'<div class="card-box">{big}</div>'
                 show_title = False
@@ -254,20 +256,29 @@ class Composer:
             self.js.fromto(f"#{tid}", {"clipPath": "inset(0% 100% 0% 0%)", "x": -4 * self.u},
                            {"clipPath": "inset(0% 0% 0% 0%)", "x": 0, "duration": 0.55, "ease": "power3.out"},
                            t0 + 0.2)
-        if slide.get("highlight") and self.opts.get("highlights", True) and dur > 3:
+        if slide.get("highlight") and self.opts.get("highlights", True):
             hid = f"{sid}h"
             inner += f'<div class="hl-wrap"><div id="{hid}" class="hl">{esc(slide["highlight"])}</div></div>'
-            t_in = t0 + min(1.2, dur * 0.2)
-            t_out = min(t0 + dur - 0.4, t_in + max(2.5, dur * 0.45))
-            self.js.fromto(f"#{hid}", {"scale": 0.3, "opacity": 0, "rotation": -6},
-                           {"scale": 1, "opacity": 1, "rotation": 0, "duration": 0.5, "ease": "back.out(2.2)"}, t_in)
-            self.js.to(f"#{hid}", {"scale": 0.8, "opacity": 0, "duration": 0.3, "ease": "power2.in"}, t_out)
+            animation = self.theme.badge(self.v)["animation"]
+            if animation != "none":
+                t_in = t0 + min(.65, dur * .14)
+                t_out = t0 + dur * .78
+                pop = animation == "pop"
+                self.js.fromto(f"#{hid}", {"scale": .7 if pop else 1, "opacity": 0},
+                               {"scale": 1, "opacity": 1, "duration": min(.45, dur * .35),
+                                "ease": "back.out(2.2)" if pop else "power2.out"}, t_in)
+                self.js.to(f"#{hid}", {"opacity": 0, "duration": min(.3, dur * .16)}, t_out)
         if center_words:
             cid = f"{sid}cv"
             spans = []
+            karaoke = self.opts.get("karaoke") and self.opts.get("mode") == "voice"
             for w in center_words:
                 wid = self.uid("r")
                 spans.append(f'<span id="{wid}" class="rw">{esc(w.text)}</span>')
+                if karaoke:
+                    self.js.to(f"#{wid}", {"color": self.hl, "duration": .05}, t0 + w.start)
+                    self.js.to(f"#{wid}", {"color": self.theme.ink("center", "#fff"), "duration": .05}, t0 + w.end)
+                    continue
                 self.js.fromto(f"#{wid}", {"opacity": 0, "y": 1.5 * self.u},
                                {"opacity": 1, "y": 0, "duration": 0.25, "ease": "power2.out"}, t0 + 0.2 + w.start)
             inner += (f'<div id="{cid}" class="fill veil"></div><div class="center-box"><div class="center-text">'
@@ -277,7 +288,7 @@ class Composer:
 
     # ---------- sous-titres (au-dessus de tout, temps absolus)
     def captions(self, t0, spans, karaoke):
-        base = self.theme.get("sub_text", "#FFFFFF")
+        base = self.theme.ink("subtitle", self.theme.get("sub_text", "#FFFFFF"))
         for s0, s1, ws in spans:
             cid = self.uid("c")
             a, b = t0 + s0, t0 + s1
@@ -312,6 +323,21 @@ class Composer:
         box = th.get("sub_box", "#000000")
         cap_bg = "transparent" if v else rgb(hexrgb(box), th.get("sub_box_opacity", 0.7) * 0.85)
         stroke = f"-webkit-text-stroke:{0.16 * cap_fs:.1f}px #000;paint-order:stroke fill;" if v else ""
+        badge = th.badge(v)
+        edge = hexrgb(badge["border"])
+        align = {"left":"flex-start", "center":"center", "right":"flex-end"}[badge["position"]]
+        radius = {"glass":f"{2.5*u:.0f}px", "pill":"999px", "block":"0", "plain":"0"}[badge["shape"]]
+        shadow = f"0 0 {5*u:.0f}px {rgb(edge,.5)}" if badge["shape"]=="glass" else "none"
+        custom = []
+        if badge["shape"] == "plain":
+            custom.append(".hl{background:none;border:none;text-shadow:0 2px 5px #000}")
+        for key, selector in (("title", ".intro-title,.intro-hook,.card-title,.banner"),
+                              ("subtitle", ".cin"), ("center", ".center-text"), ("highlight", ".hl")):
+            spec = th.styles.get(key, {})
+            if spec.get("font"):
+                custom.append(f"{selector}{{font-family:'{spec['font']}',sans-serif}}")
+            if spec.get("color"):
+                custom.append(f"{selector}{{color:{spec['color']}}}")
         return f"""
 *{{box-sizing:border-box;margin:0;padding:0}}
 html,body{{background:#000;width:{self.W}px;height:{self.H}px;overflow:hidden}}
@@ -324,38 +350,40 @@ html,body{{background:#000;width:{self.W}px;height:{self.H}px;overflow:hidden}}
 .kwi{{display:inline-block}}
 .intro-box,.card-box{{position:absolute;left:7%;right:7%;top:0;bottom:0;display:flex;flex-direction:column;
   align-items:center;justify-content:center;text-align:center}}
-.intro-title,.card-title{{font-weight:900;font-size:{(8.5 if v else 9.5) * u:.0f}px;line-height:1.08;color:{th.get('card_text', '#fff')};
+.intro-title,.card-title{{font-weight:900;font-size:{(8.5 if v else 9.5) * u * th.scale("title"):.0f}px;line-height:1.08;color:{th.get('card_text', '#fff')};
   text-shadow:0 {0.6 * u:.0f}px {2 * u:.0f}px rgba(0,0,0,.45)}}
-.card-title{{font-size:{(8 if v else 8.5) * u:.0f}px}}
-.intro-hook{{font-weight:900;font-size:{9 * u:.0f}px;line-height:1.08;text-shadow:0 {0.5 * u:.0f}px {2 * u:.0f}px rgba(0,0,0,.7)}}
+.card-title{{font-size:{(8 if v else 8.5) * u * th.scale("title"):.0f}px}}
+.intro-hook{{font-weight:900;font-size:{9 * u * th.scale("title"):.0f}px;line-height:1.08;text-shadow:0 {0.5 * u:.0f}px {2 * u:.0f}px rgba(0,0,0,.7)}}
 .intro-kicker{{font-weight:700;font-size:{3.6 * u:.0f}px;letter-spacing:.12em;color:{rgb(self.accent)};margin-bottom:{3 * u:.0f}px}}
 .bar{{width:{28 * u:.0f}px;height:{1.1 * u:.0f}px;border-radius:{u:.0f}px;background:{rgb(self.accent)};margin:{3.2 * u:.0f}px auto 0;transform-origin:50% 50%}}
 .intro-sub{{margin-top:{3 * u:.0f}px;font-size:{4.2 * u:.0f}px;font-weight:600;color:{th.get('card_subtext', '#e6e6e6')}}}
 .pill{{margin-top:{4 * u:.0f}px;display:inline-block;padding:{1.6 * u:.0f}px {4 * u:.0f}px;border-radius:{10 * u:.0f}px;
   background:{rgb(self.accent)};color:{self.on_accent};font-weight:800;font-size:{4 * u:.0f}px}}
 .banner{{position:absolute;left:{5 * u:.0f}px;top:{(11 if v else 6) * u:.0f}px;max-width:86%;background:{rgb(self.accent)};
-  color:{self.on_accent};font-weight:800;font-size:{(4.2 if v else 3.8) * u:.0f}px;letter-spacing:.03em;
+  color:{self.on_accent};font-weight:800;font-size:{(4.2 if v else 3.8) * u * th.scale("title"):.0f}px;letter-spacing:.03em;
   padding:{1.1 * u:.0f}px {2.4 * u:.0f}px;border-radius:{0.8 * u:.0f}px;box-shadow:0 {0.8 * u:.0f}px {3 * u:.0f}px rgba(0,0,0,.35)}}
-.hl-wrap{{position:absolute;{'left:0;right:0;top:' + f'{24 * u:.0f}px' if v else f'right:{6 * u:.0f}px;top:{18 * u:.0f}px'};
-  display:flex;justify-content:center}}
-.hl{{background:rgba(10,10,20,.82);border:{0.5 * u:.0f}px solid {rgb(self.accent)};color:#fff;font-weight:900;
-  font-size:{(10 if v else 9) * u:.0f}px;line-height:1;padding:{2 * u:.0f}px {3.5 * u:.0f}px;border-radius:{2.5 * u:.0f}px;
-  box-shadow:0 0 {6 * u:.0f}px {rgb(self.accent, .45)}}}
+.hl-wrap{{z-index:3;position:absolute;left:6%;right:6%;top:27%;transform:translateY(-50%);
+  display:flex;justify-content:{align}}}
+.hl{{max-width:100%;overflow-wrap:anywhere;background:{rgb(hexrgb(badge["background"]),badge["opacity"]/100)};
+  border:{max(1,.5*u):.1f}px solid {rgb(edge)};color:#fff;font-weight:900;
+  font-size:{9*u*th.scale("highlight"):.0f}px;line-height:1;padding:{2*u:.0f}px {3.5*u:.0f}px;
+  border-radius:{radius};box-shadow:{shadow}}}
 .credit{{position:absolute;{'left:0;right:0;text-align:center;top:' + f'{5 * u:.0f}px' if v else f'right:{2 * u:.0f}px;bottom:{1.5 * u:.0f}px'};
   font-size:{1.9 * u:.0f}px;color:rgba(255,255,255,.75);text-shadow:0 0 {0.5 * u:.0f}px #000}}
 .credit::before{{content:'Image : '}}
 .veil{{background:rgba(0,0,0,.45)}}
 .center-box{{position:absolute;left:8%;right:8%;top:0;bottom:0;display:flex;align-items:center;justify-content:center;text-align:center}}
-.center-text{{font-weight:800;font-size:{(6.5 if v else 6) * u:.0f}px;line-height:1.25;text-shadow:0 {0.4 * u:.0f}px {1.5 * u:.0f}px rgba(0,0,0,.8)}}
+.center-text{{font-weight:800;font-size:{(6.5 if v else 6) * u * th.scale("center"):.0f}px;line-height:1.25;text-shadow:0 {0.4 * u:.0f}px {1.5 * u:.0f}px rgba(0,0,0,.8)}}
 .rw{{display:inline-block}}
 .cue{{position:absolute;left:6%;right:6%;bottom:{(22 if v else 5.5) * u:.0f}px;display:flex;justify-content:center;z-index:500}}
-.cin{{display:inline-block;text-align:center;font-weight:800;font-size:{cap_fs:.0f}px;line-height:1.25;color:{th.get('sub_text', '#fff')};
+.cin{{display:inline-block;text-align:center;font-weight:800;font-size:{cap_fs * th.scale("subtitle"):.0f}px;line-height:1.25;color:{th.get('sub_text', '#fff')};
   background:{cap_bg};padding:{0.6 * u:.0f}px {1.8 * u:.0f}px;border-radius:{1.2 * u:.0f}px;{stroke}
   {'text-shadow:0 ' + f'{0.5 * u:.0f}px {1.2 * u:.0f}px rgba(0,0,0,.6);' if v else ''}}}
 .cw{{display:inline-block;margin:0 .07em}}
 .logo{{position:absolute;top:{3.5 * u:.0f}px;right:{3.5 * u:.0f}px;width:{(16 if v else 11) * self.W / 100:.0f}px;opacity:.9;z-index:600}}
 .prog{{position:absolute;left:0;right:0;bottom:0;height:{max(4, 0.8 * u):.0f}px;z-index:600}}
 .pbar{{width:100%;height:100%;background:{rgb(self.accent)};transform-origin:0 50%}}
+{"".join(custom)}
 """
 
     def page(self, total):
@@ -421,7 +449,7 @@ def build_project(workdir, *, W, H, FPS, total, parts, starts, plan, opts, theme
             center = p["words"] if p["style"] == "center" else None
             c.slide(k, t0, dur, s, media, tr, trans_d, center_words=center)
             if p["style"] == "subtitle" and p["words"]:
-                spans = captions.cue_spans(captions.group_words(p["words"], int(L.max_chars * (0.7 if H > W else 1))),
+                spans = captions.cue_spans(captions.group_words(p["words"], int(L.max_chars * (0.7 if H > W else 1) / theme.scale("subtitle"))),
                                            n / FPS - 0.1)
                 c.captions(t0, spans, bool(opts["karaoke"] and voice_mode and p["pcm"] is not None))
     logo_src = None

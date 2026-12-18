@@ -55,7 +55,8 @@ def mix(out, total, soundtrack, *, voice=None, user_track=None, volume=0.35, int
     chain = f"[0:a]volume={music_vol},{boost}[m]"
     idx = 1
     if user_track:
-        inputs += ["-stream_loop", "-1", "-i", user_track]
+        inputs += ["-protocol_whitelist","file","-format_whitelist","mp3,wav,ogg,flac,mov,mp4,m4a,3gp,3g2,mj2",
+                   "-stream_loop", "-1", "-i", user_track]
         chain = (f"[1:a]aresample=44100,aformat=channel_layouts=stereo,atrim=0:{total:.3f},"
                  f"afade=t=in:d=1.5,afade=t=out:st={max(0, total - 3):.3f}:d=3,volume=0.6[ut];"
                  f"[0:a][ut]amix=inputs=2:duration=first:normalize=0,volume={music_vol},{boost}[m]")

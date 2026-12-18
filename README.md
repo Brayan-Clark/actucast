@@ -141,17 +141,125 @@ L'IA n'intervient que pour écrire : le script, les textes des réseaux et les t
 - **Créer** : glisse tes images ou vidéos, écris le texte sous chacune, réordonne en glissant les cartes. Choisis le mode
   (avec voix, ou à lire), le rendu, la voix, les formats et le thème. *Aperçu rapide* : 360p en 20 secondes environ.
   Le brouillon est gardé même si tu fermes la page.
+- **Montage** ouvre le lecteur, la timeline et les réglages du slide sélectionné.
+- **Outils** regroupe les accès aux traductions, voix, médias, identité visuelle, automatisation et budget.
+  Dans **Budget et crédits**, saisis ton tarif pour estimer le coût ou consulte le solde ElevenLabs si une clé est configurée.
 - **Mes vidéos** : revoir, télécharger, **Publier** (kit des réseaux), **Modifier** (recharge le projet), **Refaire**
   (autre voix, autre thème, même musique), **+ 9:16** pour ajouter un format manquant.
 - **Réglages** : logo en filigrane, tes musiques, clé ElevenLabs, IA rédactrices, connexion YouTube, écoute des voix.
 
+### Projets et sauvegardes
+
+**Accueil · Projets** affiche les projets, les tâches de la session, les programmes quotidiens et l’espace libre.
+Dans **Créer**, donne un titre au projet et, si tu le souhaites, un nom de chaîne ou de dossier pour le retrouver.
+Le navigateur garde une copie de travail. Après environ deux secondes sans saisie, le serveur sauvegarde une version dans
+`.studio/`. Attends **Sur disque** avant de fermer la page ou clique sur **Enregistrer**. Si deux onglets modifient le même projet,
+le second doit enregistrer une copie pour conserver ses changements.
+
+- **Versions** conserve les 30 dernières sauvegardes distinctes. Restaurer une version reprend son contenu dans le projet.
+- **Utiliser les réglages** reprend les choix de rendu, de voix et de marque d’un autre projet.
+- **Exporter ZIP** contient la dernière version, ses traductions, médias, prises personnelles, logo propre au projet et musique explicitement choisie.
+  Les modèles vocaux, comptes, clés, autres versions et ressources globales choisies automatiquement restent sur la machine.
+  **Importer une archive** ouvre un nouveau projet. Limites d’import de 1 Go par envoi et 500 slides par projet.
+- L’estimation du coût vocal applique le tarif saisi aux caractères à synthétiser en langue source. Elle ne consulte aucun compte fournisseur.
+
+### Enregistrer une narration
+
+1. Dans **Créer**, écris le texte d’un slide et clique sur **Ma voix**.
+2. Clique sur **Enregistrer**, autorise le micro, lis le texte puis clique sur **Arrêter**. Tu peux aussi importer un WAV, MP3, M4A, OGG, FLAC ou WebM.
+3. Réécoute, recommence si nécessaire, puis clique sur **Utiliser cette prise**. Le mode avec voix s’active.
+4. Vérifie avec **Aperçu du slide**. Le slide s’allonge si nécessaire. **Ma voix → Retirer du slide** réactive la synthèse.
+
+Une prise dure de 0,25 seconde à 5 minutes, dans la limite de 50 Mo par envoi. La fermeture du dialogue coupe le micro.
+Seule la validation envoie la prise au serveur local, qui la convertit en WAV mono. Aucun clonage vocal.
+Les autres slides peuvent garder leur voix de synthèse. Les traductions utilisent la voix de la langue cible.
+Le minutage des mots est estimé à partir du texte, sans transcription. Si tu modifies le texte, refais la prise si nécessaire.
+
+### Montage et son
+
+Ouvre **Montage** dans la barre du haut ou **Créer → Montage · Timeline**. Ajoute un slide ou importe des médias.
+Clique sur la règle pour te déplacer. Glisse un clip pour changer son ordre et tire son bord droit pour ajuster la durée.
+Sélectionne le clip pour modifier son texte, son animation, sa transition ou sa voix. **Ma voix** permet de lire toi-même le passage.
+Les bandes de narration et de musique suivent les slides. Le montage reste organisé par scènes.
+
+**Lire** joue la prise personnelle ou une voix locale compatible, avec la musique si elle est activée.
+Une image seule ne produit aucune narration. Coche **Avec voix** et saisis un texte ou utilise **Ma voix**.
+Les cases **Avec voix** et **Musique** modifient aussi l’export. **M** coupe uniquement le son du lecteur.
+La lecture rapide utilise une boucle de démonstration pour la musique automatique sans fichier, et la voix locale peut différer de la voix finale.
+Aucun crédit de synthèse en ligne n’est utilisé par **Lire**.
+
+**Espace** lance ou suspend la lecture hors des champs de saisie. **Ctrl + molette** zoome sur la timeline autour du pointeur.
+Double-clique sur l’image pour passer en plein écran.
+
+**Aperçu avec son** calcule une vidéo en 360p avec les réglages audio du projet.
+La timeline reprend alors les durées du rendu. Une modification ramène à la maquette. Une narration longue peut allonger le slide.
+
+![Éditeur de montage avec lecteur, réglages du slide et timeline](docs/images/montage.png)
+
+**Écouter** compare les voix
+sur ce texte. **Aperçu du slide** produit le premier format en langue source, sans générique ni génération d’image.
+Dans **Plus de réglages**, ajuste le débit et la hauteur des voix synthétiques, la pause après la narration, le lexique de prononciation
+(`IA=intelligence artificielle`), la musique, le logo et les textes de fin. La musique baisse pendant la parole.
+
+Sélectionne **+ Média suivant** pour enchaîner jusqu’à six médias de la bibliothèque à parts égales sur un slide.
+**Transition sortante et infographie** permet de régler la transition sortante et de dessiner jusqu’à cinq barres
+(une par ligne, par exemple `Nord=24` et `Sud=16`) ou un repère sur ta propre carte (`@50,45 Antananarivo` en pourcentage du cadre).
+Le bandeau défilant, les infographies, les transitions individuelles et les médias multiples utilisent le rendu FFmpeg.
+Les clips inchangés et les synthèses locales sont réutilisés quand les paramètres coïncident. Le montage final est réassemblé.
+
+### Effets et typographie
+
+Dans **Montage**, sélectionne le clip qui précède le changement de scène. Choisis une **Transition sortante**, puis clique sur **Voir la transition**.
+Il faut un slide suivant ou une fin activée. Le menu **Créer → Plus de réglages → Transitions** règle le projet entier.
+La coupe sèche suspend les transitions individuelles. Choisir un effet individuel réactive les transitions du projet.
+La lecture rapide simule les effets et le minutage des mots. Utilise **Aperçu avec son** pour contrôler la vidéo calculée.
+
+Saisis une valeur dans **Mise en avant**, puis clique sur **Style**. Le texte est propre au slide et le style s’applique au projet entier.
+Le verre lumineux conserve un fond translucide et un contour coloré. Les autres choix sont la pilule, le rectangle et le texte seul.
+L’opacité règle uniquement le fond. Tu peux modifier la couleur du texte, du fond et du contour, la position horizontale et l’animation.
+
+Dans **Créer → Plus de réglages → Polices, tailles et couleurs** ou **Montage → Polices et couleurs**, règle séparément
+les titres, les sous-titres, le texte centré et les mises en avant. Les tailles vont de 60 à 160 % de la taille du thème.
+Le rendu peut réduire un texte long pour le faire tenir. Les familles disponibles dépendent des polices installées sur le serveur.
+Les projets transférés sur une autre machine nécessitent les mêmes polices. Les fichiers de police restent sur la machine d’origine.
+
+**Karaoké** active les sous-titres en mode voix. Le mot actif garde leur police et leur taille avec une couleur distincte.
+Pour une prise personnelle, la synchronisation est estimée. Les pistes de sous-titres sélectionnables utilisent le style du lecteur.
+Pour incruster les styles dans plusieurs langues, génère des vidéos séparées.
+
+[Voir le panneau de personnalisation](docs/images/typographie.png) · [Exemple de mise en avant rendu avec FFmpeg](docs/images/mise-en-avant.png)
+
+### Actualités et programmation
+
+**Voir et comparer les articles** classe les sujets des flux par importance. Compare leurs extraits et coche autant de sujets que tu veux dans la liste des 20 premiers résultats.
+**Tout sélectionner** retient toute la liste. **Tout décocher** rétablit le choix automatique.
+Sans sélection manuelle, le nombre de sujets peut aller de 1 à 20, y compris pour les programmes quotidiens.
+La sélection expire au bout de 30 minutes. Les articles déjà traités sont repérés par URL dans les 100 derniers rendus qui ont mémorisé leurs sources.
+Les écarts de chiffres entre extraits sont signalés. **Analyser les écarts avec l’IA** compare les extraits sur demande et peut consommer des crédits.
+Vérifie les faits auprès des sources. Le style et la durée cible guident la rédaction IA. **Réécrire** permet de relire la proposition avant remplacement.
+
+**Programmer une vidéo quotidienne** mémorise les réglages et relance la recherche chaque jour à l’heure locale du serveur.
+Le serveur web doit tourner. Une occurrence manquée peut être reprise le même jour. Les services configurés peuvent consommer des crédits.
+Les programmes laissent la publication à l’utilisateur. Aucune programmation n’est créée à l’installation.
+**Accueil · Projets** permet de suspendre, reprendre, retirer ou relancer après une erreur. Les notifications sont facultatives
+et nécessitent que la page reste ouverte.
+
 ### Créer une vidéo multilingue
 
 Dans **Créer**, indique la langue du script, choisis la langue principale, puis utilise **+ Ajouter une langue**.
-Pour chaque langue cible, clique sur **Éditer**. Le texte original apparaît au-dessus de chaque champ.
+Pour chaque langue cible, clique sur **Éditer**. Le texte original apparaît à côté de la traduction ou au-dessus sur mobile.
+Choisis un moteur puis **Tout traduire**, **Traduire la section** (présentation, slide ou fin) ou **Traduire** à côté du texte source.
+Pour un texte sur plusieurs lignes, chaque ligne a sa commande. Les autres champs restent intacts.
+Une version enregistrée conserve aussi les passages non traduits.
+
 Tu peux saisir la traduction toi-même, utiliser le traducteur gratuit du navigateur si la paire de langues est
 disponible (un téléchargement peut être nécessaire), ou demander une traduction aux rédacteurs configurés.
-**Enregistrer cette version** conserve le texte dans le brouillon de ce navigateur. Le rendu réutilise ce texte
+Si Ollama tourne sur la machine, ses modèles locaux apparaissent aussi dans le sélecteur. Ce choix ne bascule pas vers un fournisseur payant.
+Dans **Outils → Traductions**, entre le nom du modèle Ollama et clique sur **Télécharger** pour l’installer. Prévois de la place sur le disque.
+Le résultat dépend du modèle. En particulier, fais relire les traductions malgaches.
+**Détecter** suggère une langue à confirmer. **Préparer les langues manquantes** traite les versions absentes après confirmation, deux à la fois ou une à la fois si le premier moteur est local.
+**Champs modifiés** cible les champs dont la source a changé depuis la sauvegarde. Le lexique applique des remplacements au texte traduit.
+**Enregistrer cette version** conserve le texte dans le projet. Le rendu réutilise ce texte
 sans redemander de traduction. Si tu modifies le script source, relis et enregistre de nouveau chaque version.
 
 Dans **Mes vidéos → Traduire**, choisis les langues et les formats à partir du projet sauvegardé. Pour obtenir uniquement
@@ -426,7 +534,9 @@ actucast/
 
 ## Vie privée et données
 
-- Tout tourne en local ; l'interface n'écoute que sur `127.0.0.1`.
+- L’interface écoute sur `127.0.0.1`. Les projets, programmes, médias et narrations sont stockés dans `.studio/`, exclu de Git.
+  Retirer un média ou une prise d’un slide laisse les fichiers disponibles pour la restauration des anciennes versions.
+  Les archives ZIP et les dossiers de rendu peuvent contenir les prises personnelles. Vérifie leur contenu avant partage.
 - Les clés API sont dans `.env`, les jetons YouTube dans `.secrets/` (lisibles par toi seul). Ni l'un ni l'autre n'est versionné.
 - Ce qui sort de ta machine : les requêtes vers les flux RSS et les sites d'articles, le texte envoyé à l'IA rédactrice que
   tu as choisie, le texte envoyé à ElevenLabs si tu l'utilises, les mots-clés des recherches d'images (Wikimedia,
@@ -438,7 +548,7 @@ actucast/
 - [ ] Publication directe sur LinkedIn et Facebook (API officielles)
 - [ ] Vidéo quotidienne lancée par GitHub Actions
 - [ ] Galerie des vidéos sur GitHub Pages
-- [ ] Plus de thèmes d'actu (sport, économie, Afrique…) et de thèmes visuels
+- [ ] Plus de thèmes d'actu (sport, économie…) et de thèmes visuels
 - [ ] Support de macOS et Windows (WSL)
 
 Une idée ? Ouvre une [issue](https://github.com/Brayan-Clark/actucast/issues).

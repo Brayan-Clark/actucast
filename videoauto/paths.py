@@ -2,6 +2,7 @@ import json
 import os
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+STUDIO_DIR = os.path.join(ROOT, ".studio")
 OUTPUT_DIR = os.path.join(ROOT, "output")
 CACHE_DIR = os.path.join(ROOT, ".cache")
 VOICES_DIR = os.path.join(ROOT, "voices")

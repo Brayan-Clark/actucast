@@ -11,9 +11,9 @@ import time
 
 import numpy as np
 
-from . import ai_images, audio, captions, cards, history, hyper, multilingual, music, project as proj, tts, voices
+from . import reuse, ai_images, audio, captions, cards, history, hyper, multilingual, music, project as proj, tts, voices
 from .media import FPS, TRANSITIONS, assemble, ffmpeg, probe_duration, render_card, render_slide
-from .paths import ASSETS_DIR, MUSIC_DIR, OUTPUT_DIR
+from .paths import ASSETS_DIR, MUSIC_DIR, OUTPUT_DIR, STUDIO_DIR
 from .theme import Theme
 
 FORMATS = {"16:9": (16, 9), "9:16": (9, 16), "1:1": (1, 1)}
@@ -39,7 +39,8 @@ DEFAULTS = {
     "loudness": -14,
     "reading_speed": 15,           # caractères / seconde en mode lecture
     "min_slide": 3.0,              # durée mini d'un slide en mode lecture / sans texte
-    "slide_tail": 0.6,
+    "logo_asset": "", "music_track": "", "music_asset": "", "pitch": 0,
+    "slide_tail": 0.6, "speed": 1.0, "pronunciation": "", "ticker": "",
     "ai_images": False, "ai_image_model": None,
     "cover": "mosaic",             # slide d'ouverture (« cover ») : mosaic | summary | first | ai | none
     "voice": None, "engine": None, "voice_mode": "per_video",
@@ -50,7 +51,7 @@ DEFAULTS = {
     "add_to": None,                # id d'une vidéo de l'historique : on lui ajoute seulement les formats manquants
     "renderer": "ffmpeg",          # ffmpeg (rapide) | hyperframes (motion design, plus lent)
     "hook": True,                  # 9:16 : l'intro affiche l'accroche du projet sur la 1re image
-    "highlights": True,            # chiffre clé animé (champ "highlight" d'un slide, rendu hyperframes)
+    "highlights": True, "typography": {},
     "preview": False,              # aperçu rapide : 360p, 1er format, pas d'historique
     "lang": None,                  # langue du projet (filtre les voix) ; défaut : celle du projet, sinon fr
 }
@@ -122,6 +123,11 @@ def _render(project, overrides, progress, log, holder, tracks, dub, group):
     cfg = proj.load_config()
     opts = merge_options(cfg, project, overrides)
     proj.validate(project)
+    exact_transition = opts["transitions"] in ("fadeblack","smoothright","circleclose","radial","dissolve","hblur")
+    if exact_transition or opts["ticker"] or any(
+            s.get("extras") or s.get("graphic") or (s.get("transition") and opts["transitions"] != "none")
+            for s in project["slides"]):
+        opts.update(renderer="ffmpeg")
     if tracks:
         opts.update(renderer="ffmpeg")
         if opts["cover"] in ("summary", "mosaic"):
@@ -130,7 +136,7 @@ def _render(project, overrides, progress, log, holder, tracks, dub, group):
     seed = opts["seed"] if opts["seed"] is not None else random.randrange(1_000_000)
     random.seed(seed)
     rnd = random.Random(seed)
-    theme = Theme(opts["theme"], random.Random(seed))
+    theme = Theme(opts["theme"], random.Random(seed), opts["typography"])
     voice_mode = opts["mode"] == "voice"
 
     preview = bool(opts["preview"])
@@ -209,21 +215,37 @@ def _render(project, overrides, progress, log, holder, tracks, dub, group):
     engine_name, chosen = None, []
     spoken = [tts.clean(s["text"]) for s in slides]
     recordings = {}
-    if voice_mode and any(spoken):
-        engines = tts.make_engines(opts, tmp)
+    if voice_mode and (any(spoken) or any(s.get("recording") for s in slides)):
+        engines = {}
         scripts = tracks if dub else {opts["lang"]: project}
         try:
             for number, (lang, script) in enumerate(scripts.items()):
                 settings = dict(opts, lang=lang)
                 if number:
                     settings["voice"] = opts.get("language_voices", {}).get(lang)
-                overrides_by_slide = None if opts.get("language_voices", {}).get(lang) else [
-                    s.get("voice") for s in script["slides"]]
+                overrides_by_slide = [s.get("voice") for s in script["slides"]]
                 log(f"🎙 {lang.upper()}")
-                engine, selection, recordings[lang] = voices.synthesize(
-                    [s["text"] or None for s in script["slides"]], engines, settings, log,
-                    progress=lambda f, m: rep(0.02 + 0.28 * (number + f) / len(scripts), f"{lang} · {m}"),
-                    slide_voices=overrides_by_slide)
+                texts = [None if s.get("recording") else s["text"] or None for s in script["slides"]]
+                engine, selection = "micro", []
+                if any(texts):
+                    if not engines:
+                        engines = tts.make_engines(opts, tmp)
+                    engine, selection, recordings[lang] = voices.synthesize(
+                        texts, engines, settings, log,
+                        progress=lambda f, m: rep(0.02 + 0.28 * (number + f) / len(scripts), f"{lang} · {m}"),
+                        slide_voices=overrides_by_slide)
+                    selection = [v for v,t in zip(selection,texts) if t]
+                    if any(s.get("recording") for s in script["slides"]):
+                        engine += " + micro"
+                else:
+                    recordings[lang] = [None]*len(texts)
+                for i, slide in enumerate(script["slides"]):
+                    if not slide.get("recording"):
+                        continue
+                    pcm = audio.normalize_voice(tts.read_wav(slide["recording"]))
+                    words = tts.spread_words(tts.clean(slide["text"]).split(), *tts.speech_bounds(pcm))
+                    recordings[lang][i] = (pcm,words)
+                    log(f"   Micro · slide {i+1} · {len(pcm)/tts.SR:.1f} s")
                 if not number:
                     engine_name, chosen = engine, selection
         finally:
@@ -274,6 +296,8 @@ def _render(project, overrides, progress, log, holder, tracks, dub, group):
 
     # ---------- 3. timeline
     trans_frames = 0 if opts["transitions"] == "none" else round(opts["transition_duration"] * FPS)
+    # Un fondu ne doit pas dépasser le clip qui le reçoit.
+    trans_frames = min(trans_frames, *(p["frames"] for p in plan))
     parts = []  # (type, frames, index)
     if opts["intro"]:
         parts.append(("intro", frames(INTRO_DUR), None))
@@ -287,6 +311,9 @@ def _render(project, overrides, progress, log, holder, tracks, dub, group):
     total = t / FPS
     names = TRANSITIONS if opts["transitions"] in ("random", "none") else [opts["transitions"]]
     trans = [rnd.choice(names) for _ in range(len(parts) - 1)]
+    for i, (_, _, idx) in enumerate(parts[:-1]):
+        if idx is not None and slides[idx].get("transition") in TRANSITIONS:
+            trans[i] = slides[idx]["transition"]
     log(f"⏱  Durée totale : {total:.1f}s ({len(plan)} slides)")
 
     # ---------- 4. audio : voix + musique + mixage
@@ -295,12 +322,22 @@ def _render(project, overrides, progress, log, holder, tracks, dub, group):
                          if f.lower().endswith((".mp3", ".wav", ".ogg", ".m4a", ".flac"))) \
         if os.path.isdir(MUSIC_DIR) else []
     user_track = rnd.choice(user_tracks) if (opts["music"] and user_tracks) else None
+    if opts["music"] and opts["music_asset"]:
+        if not re.fullmatch(r"[0-9a-f]{64}\.(mp3|wav|ogg|m4a|flac)",opts["music_asset"]):
+            raise ValueError("Musique invalide")
+        user_track = os.path.join(STUDIO_DIR,"music",opts["music_asset"])
+        if not os.path.isfile(user_track) or os.path.islink(user_track):
+            raise ValueError("Musique du projet introuvable")
+    elif opts["music"] and opts["music_track"]:
+        user_track = next((t for t in user_tracks if os.path.basename(t)==opts["music_track"]),None)
+        if not user_track:
+            raise ValueError("Musique absente. Importe-la dans Réglages ou sélectionne Automatique.")
     soundtrack = os.path.join(tmp, "soundtrack.wav")
     whoosh_times = [starts[k] + trans_frames / FPS / 2 for k in range(1, len(parts))]
     desc = music.make_soundtrack(
         soundtrack, total, intro_dur=INTRO_DUR if opts["intro"] else 0,
         outro_dur=OUTRO_DUR if opts["outro"] else 0,
-        transitions=whoosh_times if opts["transition_whoosh"] else [],
+        transitions=whoosh_times if trans_frames and opts["transition_whoosh"] else [],
         seed=seed, with_music=opts["music"] and not user_track)
     log(f"🎵 {os.path.basename(user_track) if user_track else desc if opts['music'] else 'sans musique'}")
     mixes = {}
@@ -333,6 +370,14 @@ def _render(project, overrides, progress, log, holder, tracks, dub, group):
     # ---------- 5. vidéo, pour chaque format
     logo = os.path.join(ASSETS_DIR, "logo.png")
     logo = logo if opts["logo"] and os.path.exists(logo) else None
+    if opts["logo_asset"] == "none":
+        logo = None
+    elif opts["logo_asset"]:
+        if not re.fullmatch(r"[0-9a-f]{64}\.png",opts["logo_asset"]):
+            raise ValueError("Logo invalide")
+        logo = os.path.join(STUDIO_DIR,"media",opts["logo_asset"])
+        if not os.path.isfile(logo) or os.path.islink(logo):
+            raise ValueError("Logo du projet introuvable")
     outputs = {}
     nf = len(opts["formats"])
     for fi, fmt in enumerate(opts["formats"]):
@@ -380,20 +425,29 @@ def _render(project, overrides, progress, log, holder, tracks, dub, group):
                 s = p["slide"]
                 media = s["image"]
                 if p["card"]:
-                    media = cards.slide_card(os.path.join(tmp, f"{sfx}_card_{idx}.png"), W, H, "" if tracks else s["title"], theme,
+                    media = cards.slide_card(os.path.join(tmp, f"{sfx}_card_{idx}.png"), W, H, s["title"] if not tracks and opts["slide_titles"] else "", theme,
                                              seed=seed + idx)
+                if s.get("extras"):
+                    media = [media,*s["extras"]]
                 dur = n / FPS
                 spans = None
-                if p["style"] == "subtitle":
-                    spans = captions.cue_spans(captions.group_words(p["words"], L.max_chars), dur - 0.1)
+                karaoke = bool(opts["karaoke"] and voice_mode and p["pcm"] is not None and p["words"])
+                centered = p["style"] == "center" and karaoke
+                if p["style"] == "subtitle" or centered:
+                    limit = int(L.max_chars * (.65 if centered else 1) / theme.scale(p["style"]))
+                    spans = captions.cue_spans(captions.group_words(p["words"], limit), dur - .1)
                 ass = os.path.join(tmp, f"{sfx}_slide_{idx}.ass")
                 captions.write_slide_ass(
                     ass, L, theme, spans=spans,
-                    karaoke=bool(opts["karaoke"] and voice_mode and p["pcm"] is not None),
+                    karaoke=karaoke, centered=centered,
+                    highlight=s.get("highlight") if opts["highlights"] and not tracks else None,
                     center_text=p["text"] if p["style"] == "center" else None,
                     title=s["title"] if (not tracks and opts["slide_titles"] and s["title"] and not p["card"]) else None,
-                    duration=dur)
-                jobs.append((render_slide, (media, out, W, H, n + extra, ass, opts["ken_burns"],
+                    duration=dur, ticker=opts["ticker"], graphic=s.get("graphic"))
+                motion = s.get("motion") or opts["ken_burns"]
+                if motion=="fixed" or s.get("graphic") or s.get("extras"):
+                    motion = False
+                jobs.append((reuse.clip, (render_slide, media, out, W, H, n + extra, ass, motion,
                                             random.Random(seed * 31 + idx), tmp), {}))
             jobs[-1] = jobs[-1] + (out, n)
 
@@ -421,7 +475,10 @@ def _render(project, overrides, progress, log, holder, tracks, dub, group):
         rep(1.0, "Aperçu prêt")
         rel = lambda p: os.path.relpath(p, OUTPUT_DIR)  # noqa: E731
         log(f"✅ Aperçu en {round(time.time() - t0)}s")
-        return {"id": run_id, "preview": True, "title": opts["title"], "duration": round(total, 1),
+        return {"timeline": [{"kind": kind, "duration": count / FPS, "index": idx,
+                              "transition": trans[k] if trans_frames and k < len(trans) else "none"}
+                             for k, (kind, count, idx) in enumerate(parts)],
+                "id": run_id, "preview": True, "title": opts["title"], "duration": round(total, 1),
                 "videos": {f: rel(p) for f, p in outputs.items()}, "render_time": round(time.time() - t0)}
 
     # ---------- 6. extras : miniatures, sous-titres .srt, description + chapitres
@@ -470,6 +527,7 @@ def _render(project, overrides, progress, log, holder, tracks, dub, group):
         lines += [headings[2] + " :"] + [f"- {src_name(x)} : {x.get('title', '')}\n  {x['url']}".replace(" : \n", "\n")
                                   for x in project["sources"] if x.get("url")] + [""]
     credits = sorted({p["slide"]["image_credit"] for p in plan if p["slide"].get("image_credit")})
+    credits = sorted(set(credits).union(c for p in plan for c in p["slide"].get("extra_credits",[]) if c))
     if credits:
         lines += [headings[3] + " : " + ", ".join(credits), ""]
     lines.append(" ".join(hashtags))
@@ -493,13 +551,15 @@ def _render(project, overrides, progress, log, holder, tracks, dub, group):
         "id": run_id, "date": datetime.datetime.now().isoformat(timespec="seconds"), "title": head_title,
         "name": project.get("name", ""), "seed": seed, "mode": opts["mode"], "theme": opts["theme"],
         "engine": engine_name, "voices": sorted({v["name"] for v in chosen}), "duration": round(total, 1),
+        "source_urls": [s["url"] for s in project.get("sources",[]) if s.get("url")],
         "slides": len(plan), "videos": {f: rel(p) for f, p in outputs.items()},
         "thumbnails": {f: rel(p) for f, p in thumbs.items()},
         "srt": rel(srt), "description": rel(desc_file), "render_time": round(time.time() - t0),
-        "options": {k: opts[k] for k in ("mode", "formats", "theme", "karaoke", "transitions", "music",
+        "options": {k: opts[k] for k in ("mode", "formats", "theme", "typography", "karaoke", "transitions", "music",
                                          "progress_bar", "intro", "outro", "resolution", "text_style", "renderer",
-                                         "lang", "voice_mode", "cover", "music_volume", "slide_titles",
-                                         "subtitles", "ken_burns", "logo", "hook", "highlights")},
+                                         "lang", "voice", "voice_mode", "cover", "music_volume", "slide_titles",
+                                         "subtitles", "ken_burns", "logo", "hook", "highlights", "ticker",
+                                         "logo_asset", "music_track", "music_asset", "pitch", "speed", "slide_tail", "pronunciation","outro_title","outro_subtitle")},
         "youtube_title": project.get("youtube_title") or head_title, "lang": opts["lang"],
     }
     if group:

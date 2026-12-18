@@ -460,3 +460,34 @@ def make_engines(cfg, tmp_dir):
         "mgvoca": MgVocaEngine(),
         "mms": MmsEngine(),
     }
+
+
+def pronounce(text, glossary):
+    """Une ligne par substitution. La version écrite du projet reste intacte."""
+    for line in str(glossary or "").splitlines()[:50]:
+        key, sep, replacement = line.partition("=")
+        key, replacement = key.strip(), replacement.strip()
+        if sep and key and replacement and len(key) <= 80 and len(replacement) <= 100:
+            if len(text) > 30000:
+                raise ValueError("Dictionnaire de prononciation trop long")
+            text = re.sub(r"(?<!\w)" + re.escape(key) + r"(?!\w)", lambda _: replacement, text)
+    return text
+
+
+def tempo(recording, speed, pitch=0):
+    speed = float(speed)
+    if not 0.75 <= speed <= 1.5:
+        raise ValueError("Débit hors limites")
+    if not -3 <= pitch <= 3:
+        raise ValueError("Hauteur hors limites")
+    if (speed == 1 and pitch == 0) or not recording:
+        return recording
+    pcm, words = recording
+    factor = 2 ** (pitch/12)
+    filters = f"asetrate={round(SR*factor)},aresample={SR},atempo={speed/factor}"
+    proc = subprocess.run(["ffmpeg","-loglevel","error","-f","f32le","-ar",str(SR),"-ac","1",
+                           "-i","pipe:0","-af",filters,"-f","f32le","pipe:1"],
+                          input=np.asarray(pcm,dtype="<f4").tobytes(),capture_output=True,timeout=90,check=True)
+    adjusted = np.frombuffer(proc.stdout,dtype="<f4").copy()
+    ratio = len(adjusted)/max(1,len(pcm))
+    return adjusted,[Word(w.start*ratio,w.end*ratio,w.text) for w in words]

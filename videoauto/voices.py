@@ -3,7 +3,7 @@ import json
 import os
 import random
 
-from . import paths, tts, voice_store, voice_sources
+from . import paths, reuse, tts, voice_store, voice_sources
 from .paths import STATE_FILE, VOICES_FILE
 
 DEFAULT_ENGINES = ["mgvoca", "elevenlabs", "melo", "piper", "mms"]
@@ -94,7 +94,10 @@ def _pick(pool, mode, n, avoid_last, pools=None):
     last = open(STATE_FILE).read().strip() if avoid_last and os.path.exists(STATE_FILE) else ""
     fresh = [v for v in pool if v["name"] != last] or pool  # évite la même voix 2 fois de suite
     if mode == "per_slide":
-        return [random.choice(pool) for _ in range(n)]
+        choices = []
+        for _ in range(n):
+            choices.append(random.choice([v for v in pool if not choices or v != choices[-1]] or pool))
+        return choices
     a = random.choice(fresh)
     if mode == "alternate":  # dialogue : deux voix en alternance
         b = partner(a, pools or {a["engine"]: pool})
@@ -114,20 +117,37 @@ def synthesize(texts, engines, opts, log=print, progress=None, slide_voices=None
     lang = opts.get("lang") or "fr"
     mode = opts.get("voice_mode", "per_video")
     order = [opts["engine"]] if opts.get("engine") else opts.get("engines", DEFAULT_ENGINES)
+    requested = {i: want.strip() for i, want in enumerate(slide_voices or []) if want and texts[i]}
+    explicit = []
     pools = {}  # moteurs disponibles -> voix utilisables, dans l'ordre d'essai
     for name in order:
         engine = engines[name]
         ok, why = engine.available()
         pool = usable(voices, engine, lang, opts.get("voice")) if ok else []
+        if ok:
+            explicit.extend(pool)
+            for v in voices:
+                if v.get("manual") and v["engine"] == name and v["name"] in requested.values():
+                    explicit.extend(usable([v], engine, lang, v["name"]))
         if pool:
             pools[name] = pool
         elif not opts.get("voice"):
             log(f"   ⏭  {name} ignoré : {why or f'aucune voix activée en « {lang} »'}")
 
-    if not pools:
-        raise ValueError(f"Aucune voix disponible pour {lang}. Ouvre Réglages → Voix.")
+    fixed = {}
+    for i, want in requested.items():
+        exact = [v for v in explicit if v["name"] == want]
+        matches = exact or [v for v in explicit if not v.get("manual") and want.casefold() in v["name"].casefold()]
+        if not matches:
+            raise ValueError(f"Slide {i+1} · voix « {want} » indisponible en {lang}.")
+        fixed[i] = matches[0]
     plans = []
-    if opts.get("voice"):
+    if fixed and all(not text or i in fixed for i, text in enumerate(texts)):
+        fallback = next(iter(fixed.values()))
+        plans.append([fixed.get(i, fallback) for i in range(n)])
+    elif not pools:
+        raise ValueError(f"Aucune voix disponible pour {lang}. Ouvre Réglages → Voix.")
+    elif opts.get("voice"):
         available = [v for pool in pools.values() for v in pool]
         match = [v for v in available if opts["voice"] == v["name"]] or [
             v for v in available if opts["voice"].lower() in v["name"].lower()]
@@ -141,16 +161,16 @@ def synthesize(texts, engines, opts, log=print, progress=None, slide_voices=None
             later = {k: p for k, p in pools.items() if list(pools).index(k) >= list(pools).index(name)}
             plans.append(_pick(pool, mode, n, avoid_last=opts.get("seed") is None, pools=later))
     for chosen in plans:
-        for i, want in enumerate(slide_voices or []):
-            match = [v for p in pools.values() for v in p if want and want.lower() in v["name"].lower()]
-            if match:
-                chosen[i] = match[0]
+        for i, voice in fixed.items():
+            chosen[i] = voice
     if mode == "alternate" and plans and len({v["name"] for v in plans[0]}) < 2 and n > 1:
         log("   ⚠️  dialogue impossible : une seule voix disponible dans cette langue → une seule voix")
 
-    total_chars = sum(len(t) for t in texts if t)
+    originals = texts
+    texts = [tts.pronounce(t, opts.get("pronunciation")) if t else None for t in texts]
     for chosen in plans:
-        used = list(dict.fromkeys(v["engine"] for v in chosen))
+        total_chars = sum(len(t) for t, v in zip(texts, chosen) if t and v["engine"] == "elevenlabs")
+        used = list(dict.fromkeys(v["engine"] for v,t in zip(chosen,texts) if t))
         if "elevenlabs" in used:
             left = engines["elevenlabs"].credits_left()
             if left is not None:
@@ -166,7 +186,13 @@ def synthesize(texts, engines, opts, log=print, progress=None, slide_voices=None
             for i, text in enumerate(texts):
                 if progress:
                     progress(i / max(1, n), f"Voix {i + 1}/{n}")
-                results.append(engines[chosen[i]["engine"]].synth(chosen[i], text) if text else None)
+                recording = reuse.speak(engines[chosen[i]["engine"]], chosen[i], text) if text else None
+                recording = tts.tempo(recording, opts.get("speed", 1), opts.get("pitch",0))
+                if recording and originals[i] != text:
+                    pcm, words = recording
+                    if words:
+                        recording = pcm, tts.spread_words(tts.clean(originals[i]).split(), words[0].start, words[-1].end)
+                results.append(recording)
             return " + ".join(used), chosen, results
         except (tts.EngineError, OSError, RuntimeError) as e:
             log(f"   ⚠️  {' + '.join(used)} a échoué : {e} → moteur suivant")

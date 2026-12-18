@@ -50,3 +50,6 @@ Thumbs.db
 
 # Modèles de synthèse locaux facultatifs
 .models/
+
+# Projets locaux et planification
+.studio/

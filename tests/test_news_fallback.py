@@ -37,3 +37,34 @@ class NewsFallback(unittest.TestCase):
             writer.assert_not_called()
             self.assertEqual(render.call_args.args[0]["slides"][0]["text"], "Hello!")
             self.assertNotIn("translations", render.call_args.args[1])
+
+    def test_all_headlines_in_script(self):
+        import time
+        from web import programs
+
+        total = news.WEB_STORY_LIMIT
+        articles = [dict(title=f"Actualité {i}", summary="Résumé disponible.", link=f"https://example.org/{i}",
+                         date=datetime.datetime.now(datetime.timezone.utc), source="RSS") for i in range(total)]
+        groups = [{"items": [a]} for a in articles]
+        topic = dict(name="Exemple", title="Journal", key="test")
+        with patch.dict(server.FEEDS, {"token": (time.monotonic(),topic,groups)}):
+            for ids in ([], [total], [-1], [True], list(range(total+1))):
+                with self.assertRaises(ValueError):
+                    server.chosen_groups(dict(token="token", ids=ids))
+            selection = server.chosen_groups(dict(token="token", ids=list(range(total))))
+        programs.check_stories(total)
+        with self.assertRaises(ValueError):
+            programs.check_stories(total+1)
+        # Même si le rédacteur produit assez de slides, une sélection incomplète doit être récupérée.
+        incomplete = {"slides":[{"sources":[1]} for _ in range(total+2)]}
+        for simple in (True,False):
+            with self.subTest(simple=simple), tempfile.TemporaryDirectory() as folder, \
+                 patch.object(news, "resolve_google", side_effect=lambda a, log: a), \
+                 patch.object(news, "read_article", side_effect=lambda a: a), \
+                 patch.object(news.llm, "available", return_value=True), \
+                 patch.object(news.llm, "call_json", return_value=(incomplete,"mock")):
+                path = news.build(selection=selection, stories=3, images="none", simple=simple,
+                                  out_dir=folder, log=lambda _: None)
+                script = project.load(path)
+                self.assertEqual(len(script["slides"]), total+2)
+                self.assertEqual([s["sources"] for s in script["slides"][1:-1]], [[a["link"]] for a in articles])

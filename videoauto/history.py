@@ -63,6 +63,17 @@ def snapshot(project, run_dir):
             s["image"] = name
         else:
             s["image"] = None
+        if s.get("extras"):
+            extras = []
+            for j,path in enumerate(s["extras"]):
+                name = f"{i+1:02d}_{j+1}_{os.path.basename(path)}"
+                shutil.copy2(path, os.path.join(src,name))
+                extras.append(name)
+            s["extras"] = extras
+        if s.get("recording"):
+            name = f"{i+1:02d}_narration.wav"
+            shutil.copy2(s["recording"], os.path.join(src,name))
+            s["recording"] = name
         slides.append(s)
     data = {k: project.get(k) for k in ("title", "hashtags", "description", "name", "youtube_title", "hook",
                                         "sources", "lang", "topic", "generated") if project.get(k) is not None}

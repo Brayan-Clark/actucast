@@ -97,7 +97,7 @@ def title_layer(W, H, title, subtitle, theme):
     if not title:
         return layer
     d = ImageDraw.Draw(layer)
-    f, lines, size = fit_text(d, title, theme.font, W - int(160 * s), H * 0.45, int(84 * s), max_lines=3)
+    f, lines, size = fit_text(d, title, theme.face("title"), W - int(160 * s), H * 0.45, int(84 * s * theme.scale("title")), max_lines=3)
     lh = int(size * 1.15)
     block_h = lh * len(lines)
     y0 = H // 2 - block_h // 2 - int(30 * s)
@@ -108,7 +108,7 @@ def title_layer(W, H, title, subtitle, theme):
     layer = Image.alpha_composite(layer, shadow.filter(ImageFilter.GaussianBlur(6)))
     d = ImageDraw.Draw(layer)
     for i, line in enumerate(lines):
-        d.text((W // 2, y0 + i * lh + lh // 2), line, font=f, fill=hex_rgb(theme.card_text) + (255,), anchor="mm")
+        d.text((W // 2, y0 + i * lh + lh // 2), line, font=f, fill=hex_rgb(theme.ink("title", theme.card_text)) + (255,), anchor="mm")
     bar_w = min(max(int(d.textlength(x, font=f)) for x in lines), W - int(160 * s))
     by = y0 + block_h + int(18 * s)
     d.rounded_rectangle([W // 2 - bar_w // 2, by, W // 2 + bar_w // 2, by + int(8 * s)], 4, fill=theme.accent + (255,))

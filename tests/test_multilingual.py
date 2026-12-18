@@ -28,6 +28,21 @@ def synth(texts, engines, opts, log, **kwargs):
 
 
 class Selection(unittest.TestCase):
+    def test_translate_fields(self):
+        client = server.app.test_client()
+        data = {"lang": "fr", "target": "en", "fields": {"text": "[happy] Bonjour"}}
+        with patch.object(news.llm, "call_json", return_value=({"text": "[happy] Hello"}, None)) as call:
+            response = client.post("/api/translate", json=data)
+            self.assertEqual(response.get_json(), {"text": "[happy] Hello"})
+            self.assertEqual(call.call_args.args[1]["required"], ["text"])
+            call.reset_mock()
+            for fields in ({}, {"unknown": "x"}, {"text": " "}, {"title": 3}):
+                self.assertEqual(client.post("/api/translate", json=dict(data, fields=fields)).status_code, 400)
+            call.assert_not_called()
+            for result in ({}, {"text": "Hello"}, {"text": ""}):
+                call.return_value = result, None
+                self.assertEqual(client.post("/api/translate", json=data).status_code, 400)
+
     def test_order_and_preview(self):
         options = dict(translate="en", languages=["fr", "en", "fr", "mg"], language_mode="audio")
         self.assertEqual(multilingual.selection("fr", options), (["en", "fr", "mg"], "audio"))

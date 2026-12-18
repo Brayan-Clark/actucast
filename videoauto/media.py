@@ -33,6 +33,13 @@ def probe_duration(path):
 
 
 def media_input(path):
+    # Les médias importés doivent être autonomes, sans playlist ni ressource distante.
+    return ["-protocol_whitelist","file","-format_whitelist",
+            "image2,image2pipe,png_pipe,jpeg_pipe,bmp_pipe,webp_pipe,gif,mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,avi",
+            *_media_args(path)]
+
+
+def _media_args(path):
     if path.lower().endswith(".gif"):
         return ["-ignore_loop", "0", "-i", path]
     if is_video(path):
@@ -40,10 +47,11 @@ def media_input(path):
     return ["-loop", "1", "-framerate", str(FPS), "-i", path]
 
 
-def kenburns(W, H, n_frames, rnd):
+def kenburns(W, H, n_frames, rnd, direction=None):
     """Zoom lent (avant ou arrière) avec léger déplacement aléatoire."""
     z = 0.08
-    zoom = f"1+{z}*on/{n_frames}" if rnd.random() < 0.5 else f"{1 + z}-{z}*on/{n_frames}"
+    zoom_in = direction == "in" if direction in ("in","out") else rnd.random() < 0.5
+    zoom = f"1+{z}*on/{n_frames}" if zoom_in else f"{1 + z}-{z}*on/{n_frames}"
     dx = rnd.choice(["0", "0.5", "-0.5"])
     x = f"iw/2-(iw/zoom/2)+({dx})*(iw-iw/zoom)/2*on/{n_frames}"
     return f"scale={W * 2}:{H * 2},zoompan=z='{zoom}':x='{x}':y='ih/2-(ih/zoom/2)':d=1:s={W}x{H}:fps={FPS}"
@@ -51,6 +59,21 @@ def kenburns(W, H, n_frames, rnd):
 
 def render_slide(media, out, W, H, n_frames, ass_file, ken_burns, rnd, cwd):
     """Image ou vidéo, centrée sur un fond flou d'elle-même, + zoom lent + textes."""
+    if isinstance(media, list):
+        # Les légendes sont appliquées après la concaténation pour garder le temps de la narration.
+        sources = media[:min(n_frames,6)]
+        inputs, filters = [], []
+        for i, source in enumerate(sources):
+            n = (i+1)*n_frames//len(sources) - i*n_frames//len(sources)
+            inputs.extend(media_input(source))
+            filters.append(f"[{i}:v]fps={FPS},trim=end_frame={n},setpts=PTS-STARTPTS,"
+                           f"scale={W}:{H}:force_original_aspect_ratio=decrease,"
+                           f"pad={W}:{H}:(ow-iw)/2:(oh-ih)/2:color=0x142033,setsar=1,format=yuv420p[p{i}]")
+        clips = "".join(f"[p{i}]" for i in range(len(sources)))
+        filters.append(f"{clips}concat=n={len(sources)}:v=1:a=0,ass={os.path.basename(ass_file)}[v]")
+        ffmpeg(*inputs, "-filter_complex_threads","2","-filter_complex",";".join(filters),"-map","[v]",
+               "-frames:v",str(n_frames),"-r",str(FPS),*X264_FAST,"-an",out,cwd=cwd)
+        return
     blur = max(10, round(30 * min(W, H) / 720))
     fc = (f"[0:v]fps={FPS},setsar=1,split=2[a][b];"
           f"[a]scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},gblur=sigma={blur},"
@@ -58,7 +81,7 @@ def render_slide(media, out, W, H, n_frames, ass_file, ken_burns, rnd, cwd):
           f"[b]scale={W}:{H}:force_original_aspect_ratio=decrease[fg];"
           f"[bg][fg]overlay=(W-w)/2:(H-h)/2:shortest=1,setsar=1")
     if ken_burns and not is_video(media):
-        fc += "," + kenburns(W, H, n_frames, rnd)
+        fc += "," + kenburns(W, H, n_frames, rnd, ken_burns)
     if ass_file:
         fc += f",ass={os.path.basename(ass_file)}"
     fc += ",format=yuv420p[v]"

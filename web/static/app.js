@@ -33,6 +33,7 @@ function toast(msg, error = false) {
 function modal(html) {
   // conteneur neuf à chaque fenêtre : les actions d'une fenêtre précédente ne restent pas attachées
   const old = $("#modal-body"), body = old.cloneNode(false);
+  old.dispatchEvent(new Event("dismiss"));
   old.replaceWith(body);
   body.innerHTML = html;
   $(".modal-box").classList.remove("wide");
@@ -42,7 +43,11 @@ function modal(html) {
 function closeModal() {
   $("#modal").classList.add("hidden");
   $(".modal-box").classList.remove("wide");
-  $$("#modal-body video").forEach((v) => v.pause());
+  $$("#modal-body video, #modal-body audio").forEach(v => {
+    v.pause();
+    if (v.src.startsWith("blob:")) URL.revokeObjectURL(v.src);
+  });
+  $("#modal-body").dispatchEvent(new Event("dismiss"));
   $("#modal-body").innerHTML = "";
 }
 function confirmBox(text, okLabel = "Confirmer") {
@@ -57,7 +62,7 @@ function confirmBox(text, okLabel = "Confirmer") {
 }
 
 function saveDraft() {
-  localStorage.setItem(DRAFT_KEY, JSON.stringify(state));
+  studioChanged();
   updateEstimate();
 }
 
@@ -71,20 +76,42 @@ function cleanText(t) { return (t || "").replace(/\[[^\]]*\]/g, "").replace(/\s+
 function estimateSlide(s) {
   const n = cleanText(s.text).length;
   const mode = state.options.mode;
-  let d = mode === "voice" ? (n ? n / 14 + 0.9 : 3) : Math.max(3, n / (META?.defaults.reading_speed || 15) + 1);
-  if (s.duration) d = mode === "voice" && n ? Math.max(d, +s.duration) : +s.duration;
+  let d = mode === "voice" ? (n ? n / (14 * (state.options.speed || 1)) + (state.options.slide_tail ?? 0.6) : 3) : Math.max(3, n / (META?.defaults.reading_speed || 15) + 1);
+  if (mode === "voice" && s.recording) d = s.recording.duration + (state.options.slide_tail ?? 0.6);
+  if (s.duration) d = mode === "voice" && (n || s.recording) ? Math.max(d, +s.duration) : +s.duration;
   return d;
 }
 
+const transitionLabel = key => ({
+  fade:"Fondu", fadeblack:"Fondu au noir", smoothleft:"Glissé doux à gauche", smoothup:"Glissé vers le haut",
+  slideleft:"Glissé à gauche", circleopen:"Ouverture circulaire", wipeleft:"Balayage à gauche",
+  zoomin:"Zoom avant", radial:"Balayage radial", dissolve:"Dissolution", hblur:"Flou horizontal",
+  smoothright:"Glissé doux à droite", circleclose:"Fermeture circulaire", random:"Aléatoire", none:"Coupe sèche"
+})[key] || key;
+
 function updateEstimate() {
   const o = state.options;
+  const messages=[];
+  if (o.transitions==="none" && state.slides.some(s=>s.transition)) messages.push("Coupe sèche active. Les transitions individuelles sont suspendues.");
+  if (o.mode==="voice" && !o.subtitles) messages.push("Sous-titres et karaoké masqués.");
+  if (!o.highlights && state.slides.some(s=>s.highlight)) messages.push("Active les mises en avant animées pour afficher les valeurs saisies.");
+  if (o.renderer==="hyperframes" && ["fadeblack","smoothright","circleclose","radial","dissolve","hblur"].includes(o.transitions))
+    messages.push("Pour cet effet précis, le rendu utilisera FFmpeg.");
+  if (o.renderer==="hyperframes" && (o.ticker || state.slides.some(s=>s.graphic || s.extras?.length || (s.transition && o.transitions!=="none"))))
+    messages.push("Le bandeau défilant, les médias multiples, les graphiques et les transitions individuelles utilisent FFmpeg.");
+  if (o.languages?.length && ["audio","subtitles"].includes(o.language_mode))
+    messages.push("Les pistes multilingues utilisent des sous-titres sélectionnables. Pour les styles, titres et karaoké incrustés, choisis des vidéos séparées.");
+  if (o.hook && (!o.intro || !o.formats?.includes("9:16") || !state.hook)) messages.push("L’accroche nécessite un texte d’accroche, une intro et le format vertical 9:16.");
+  $("#effect-info").textContent=messages.join(" ");
+  $("#music_volume").disabled=!o.music;
+  for (const id of ["outro_title","outro_subtitle"]) $("#"+id).disabled=!o.outro;
   let total = state.slides.reduce((a, s) => a + estimateSlide(s), 0);
   if (o.intro) total += 4;
   if (o.outro) total += 3.5;
   $("#total-estimate").textContent = state.slides.length
     ? `${state.slides.length} slide${state.slides.length > 1 ? "s" : ""} · durée estimée ≈ ${fmtDur(total)}` : "";
-  $$(".slide").forEach((el) => {
-    const s = state.slides.find((x) => x.id === el.dataset.id);
+  $$(".slide").forEach((el,i) => {
+    const s = state.slides[i];
     if (s) $(".s-est", el).textContent = `≈ ${fmtDur(estimateSlide(s))}`;
   });
 }
@@ -94,6 +121,9 @@ $$(".tab-btn").forEach((b) => b.addEventListener("click", () => showTab(b.datase
 function showTab(name) {
   $$(".tab-btn").forEach((b) => b.classList.toggle("active", b.dataset.tab === name));
   $$(".tab-page").forEach((p) => p.classList.toggle("active", p.id === "tab-" + name));
+  montage.tab(name);
+  if (name==="cut") window.scrollTo(0,0);
+  if (name === "studio") dashboard();
   if (name === "history") loadHistory();
   if (name === "settings") loadSettings();
   if (name === "news") buildNews();
@@ -116,10 +146,10 @@ function renderSlides() {
     const COVER = { mosaic: "mosaïque des sujets", summary: "sommaire des sujets", first: "image du 1er sujet", ai: "image générée par IA", none: "fond du thème" };
     const isCover = !m && i === 0 && s.cover;
     const thumb = m
-      ? (m.kind === "video" ? `<video src="${m.url}" muted preload="metadata"></video><span class="badge">🎞 vidéo</span>` : `<img src="${m.url}" alt="">`)
+      ? (m.kind === "video" ? `<video src="${esc(m.url)}" muted preload="metadata"></video><span class="badge">🎞 vidéo</span>` : `<img src="${esc(m.url)}" alt="">`)
       : isCover ? `<div class="ph cover-ph"><b>Couverture</b><span class="small">${COVER[state.options.cover || "mosaic"]}</span></div>`
       : `<div class="ph">Slide texte<br><span class="small">fond du thème${state.options.ai_images ? "<br>ou image générée" : ""}</span></div>`;
-    return `<div class="slide" draggable="true" data-id="${s.id}">
+    return `<div class="slide" draggable="true" data-id="${esc(s.id)}">
       <div class="handle" title="Glisser pour déplacer"><span class="num">${i + 1}</span>⋮⋮</div>
       <div class="thumb" title="Cliquer pour ${m ? "remplacer" : "ajouter"} l'image">${thumb}
         <span class="replace btn tiny">${m ? "Remplacer" : "Ajouter"}</span></div>
@@ -130,12 +160,28 @@ function renderSlides() {
         </div>
         <textarea class="s-text" placeholder="Texte du slide (lu par la voix, ou affiché à lire)">${esc(s.text)}</textarea>
         <div class="slide-top">
-          <input class="s-hl" placeholder="Chiffre clé (ex. 67,3 %) — animé en Motion design" value="${esc(s.highlight)}">
+          <input class="s-hl" placeholder="Mise en avant (ex. 67,3 %)" value="${esc(s.highlight)}">
+          <button class="btn tiny" data-act="badge">Style</button>
           <input class="s-voice" placeholder="Voix (optionnel)" title="Nom (ou partie du nom) d'une voix pour ce slide" value="${esc(s.voice)}">
         </div>
         ${s.image_credit ? `<span class="muted small">Image : ${esc(s.image_credit)}</span>` : ""}
         ${!m && !isCover ? `<input class="s-prompt" placeholder="Description de l'image (pour la générer ou la chercher)" value="${esc(s.image_prompt)}">` : ""}
         ${!m && i === 0 ? `<label class="toggle small-toggle"><input type="checkbox" class="s-cover" ${s.cover ? "checked" : ""}><span></span>Slide de couverture (style dans Plus de réglages)</label>` : ""}
+        <div class="studio-actions">
+          <button class="btn tiny ${s.recording?"primary":""}" data-act="record">${s.recording ? "● Ma voix · "+fmtDur(s.recording.duration) : "● Ma voix"}</button>
+          <button class="btn tiny" data-act="listen">${s.recording ? "▶ Ma prise" : "▶ Écouter"}</button>
+          <button class="btn tiny" data-act="preview">Aperçu du slide</button>
+          <button class="btn tiny" data-act="library">Médiathèque</button>
+          <button class="btn tiny" data-act="rewrite">Réécrire</button>
+        </div>
+        ${m ? `<div class="studio-actions">${(s.extras||[]).map((x,j)=>`<button class="btn tiny ghost" data-act="remove-extra" data-index="${j}" title="Retirer ${esc(x.name)}">${j+2} · ${esc(x.name.slice(0,18))} ×</button>`).join("")}
+          ${(s.extras||[]).length<5?'<button class="btn tiny ghost" data-act="add-extra">+ Média suivant</button>':""}</div>` : ""}
+        <details class="slide-extra"><summary>Transition sortante et infographie</summary>
+          <label>Transition vers la suite<select class="s-transition"><option value="">Du projet</option>
+          ${META.transitions.map(t=>`<option ${s.transition===t?"selected":""} value="${esc(t)}">${esc(transitionLabel(t))}</option>`).join("")}</select></label>
+          <label>Barres animées ou repère sur une carte importée<textarea class="s-graphic" maxlength="350" placeholder="Nord=24&#10;Sud=16">${esc(s.graphic)}</textarea></label>
+          <div class="hint">Jusqu’à 5 barres. Pour un repère, indique la position en % du cadre, par exemple @50,45 Antananarivo. La transition apparaît au début du clip suivant.</div>
+        </details>
         <div class="slide-foot">
           <span class="muted small s-est"></span><span class="spacer"></span>
           ${!isCover ? `<button class="btn tiny ghost" data-act="isearch" title="Images libres de droits (Wikimedia, Openverse) et images des articles cités">Chercher une image</button>
@@ -159,11 +205,26 @@ function slideOf(el) {
 $("#slides").addEventListener("input", (e) => {
   const s = slideOf(e.target);
   if (!s) return;
+  if (e.target.classList.contains("s-transition")) {
+    s.transition = e.target.value;
+    if (s.transition && state.options.transitions==="none") {
+      state.options.transitions="random";
+      syncSettings();
+      toast("Transitions activées pour le projet.");
+    }
+  }
+  if (e.target.classList.contains("s-graphic")) s.graphic = e.target.value;
   if (e.target.classList.contains("s-text")) s.text = e.target.value;
   if (e.target.classList.contains("s-title")) s.title = e.target.value;
   if (e.target.classList.contains("s-dur")) s.duration = e.target.value;
   if (e.target.classList.contains("s-prompt")) s.image_prompt = e.target.value;
-  if (e.target.classList.contains("s-hl")) s.highlight = e.target.value;
+  if (e.target.classList.contains("s-hl")) {
+    s.highlight = e.target.value;
+    if (s.highlight && !state.options.highlights) {
+      state.options.highlights=true;
+      $("#highlights").checked=true;
+    }
+  }
   if (e.target.classList.contains("s-voice")) s.voice = e.target.value;
   if (e.target.classList.contains("s-cover")) { s.cover = e.target.checked; saveDraft(); return renderSlides(); }
   saveDraft();
@@ -176,11 +237,24 @@ $("#slides").addEventListener("click", async (e) => {
   const act = e.target.dataset.act;
   if (e.target.closest(".thumb")) return pickFileFor(s);
   if (!act) return;
+  if (act === "record") return recordNarration(s);
+  if (act === "listen" && s.recording) {
+    const body = modal("<h3>Ma voix</h3><audio controls autoplay></audio>");
+    $("audio",body).src = s.recording.url;
+    return;
+  }
+  if (act === "listen") return listenText(s.text, state.lang || "fr", s.voice || state.options.voice);
+  if (act === "badge") return textSettings(s,true);
+  if (act === "preview") return previewSlide(i);
+  if (act === "library") return openAssets(s);
+  if (act === "rewrite") return rewriteSlide(s);
   if (act === "del") state.slides.splice(i, 1);
   if (act === "dup") state.slides.splice(i + 1, 0, { ...s, id: uid() });
   if (act === "up" && i > 0) [state.slides[i - 1], state.slides[i]] = [state.slides[i], state.slides[i - 1]];
   if (act === "down" && i < state.slides.length - 1) [state.slides[i + 1], state.slides[i]] = [state.slides[i], state.slides[i + 1]];
-  if (act === "unmedia") { s.media = null; s.image_credit = null; }
+  if (act === "unmedia") { s.media = s.extras?.[0] || null; s.image_credit = s.media?.credit || null; s.extras = s.extras?.slice(1) || []; }
+  if (act === "add-extra") return openAssets(s,true);
+  if (act === "remove-extra") s.extras = s.extras.filter((_,i)=>i!==Number(e.target.dataset.index));
   if (act === "isearch") return openImageSearch(s);
   if (act === "igen") return openImageGen(s);
   saveDraft();
@@ -360,7 +434,7 @@ $("#btn-add-text").addEventListener("click", () => {
 function applyImport(data, replace = true) {
   const slides = data.slides.map((s) => newSlide(s.media, {
     text: s.text || "", title: s.title || "", duration: s.duration || "", image_prompt: s.image_prompt || "",
-    highlight: s.highlight || "", voice: s.voice || "", image_credit: s.image_credit || null, sources: s.sources || [], cover: !!s.cover && !s.media }));
+    motion:s.motion || "", extras:s.extras || [], recording:s.recording || null, graphic:s.graphic || "", transition:s.transition || "", highlight: s.highlight || "", voice: s.voice || "", image_credit: s.image_credit || null, sources: s.sources || [], cover: !!s.cover && !s.media }));
   state.slides = replace ? slides : state.slides.concat(slides);
   if (data.title) state.title = data.title;
   if (data.hashtags?.length) state.hashtags = data.hashtags.join(" ");
@@ -426,7 +500,7 @@ function syncHeader() {
   $("#video-yt-title").value = state.youtube_title || "";
   const src = state.sources || [];
   $("#sources-box").innerHTML = src.length ? `<b>Sources (ajoutées à la description) :</b><br>` +
-    src.map((x) => `• ${esc(x.source || "")} — <a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.title || x.url)}</a>`).join("<br>") : "";
+    src.map((x) => `• ${esc(x.source || "")} — <a href="${/^https?:\/\//i.test(x.url) ? esc(x.url) : "#"}" target="_blank" rel="noopener">${esc(x.title || x.url)}</a>`).join("<br>") : "";
   if (state.hook || src.length) $("#extra-head").open = true;
 }
 $("#video-title").addEventListener("input", (e) => { state.title = e.target.value; saveDraft(); });
@@ -453,8 +527,62 @@ function sourceScript() {
   const {title, hook, description, youtube_title, hashtags, slides, lang} = payload();
   return {lang: lang || "fr", title: title || META.defaults.title, hook, description, youtube_title,
     hashtags: (hashtags || "").split(/[ ,]+/).filter(Boolean),
-    outro_title: META.defaults.outro_title, outro_subtitle: META.defaults.outro_subtitle,
+    outro_title: state.options.outro_title, outro_subtitle: state.options.outro_subtitle,
     slides: slides.map(({title, text, highlight}) => ({title, text, highlight}))};
+}
+
+// Certains navigateurs laissent une promesse en attente même après annulation.
+function translationStep(job, ms, task) {
+  const {signal} = job;
+  signal.throwIfAborted();
+  return new Promise((resolve, reject) => {
+    const stop = () => { clearTimeout(timer); reject(signal.reason); };
+    const timer = setTimeout(() => job.abort(Error("Délai dépassé. Réessaie ou change de moteur.")), ms);
+    signal.addEventListener("abort", stop, {once:true});
+    Promise.resolve().then(task).then(resolve, reject).finally(() => {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", stop);
+    });
+  });
+}
+
+async function browserTranslation(pair, rows, job, report) {
+  const {signal} = job;
+  if (!window.Translator?.create) throw Error("Ce navigateur ne propose pas la traduction locale ici. Choisis l’IA ou saisis le texte.");
+  report("Vérification des langues…");
+  const availability = window.Translator.availability
+    ? await translationStep(job, 10000, () => window.Translator.availability(pair)) : "unknown";
+  if (availability === "unavailable") {
+    throw Error(`Traduction locale indisponible pour ${LANGS[pair.sourceLanguage]} → ${LANGS[pair.targetLanguage]}. Choisis l’IA ou saisis le texte.`);
+  }
+  report(availability.startsWith("download") ? "Téléchargement du modèle…" : "Préparation du traducteur…");
+  const translator = await translationStep(job, 120000, async () => {
+    const instance = await window.Translator.create({...pair, signal, monitor(m) {
+      m.addEventListener("downloadprogress", e => {
+        if (!signal.aborted) report(`Téléchargement du modèle · ${Math.round(100 * e.loaded)} %`);
+      }, {signal});
+    }});
+    if (signal.aborted) instance.destroy?.();
+    return instance;
+  });
+  try {
+    for (const [i, row] of rows.entries()) {
+      signal.throwIfAborted();
+      report(`Traduction ${i+1}/${rows.length} · ${row.label}`);
+      const parts = row.source.split(/(\[[^\]]+\]|\n)/g);
+      for (let j = 0; j < parts.length; j += 2) {
+        const text = parts[j].trim();
+        if (!text) continue;
+        const result = await translationStep(job, 30000, () => translator.translate(text, {signal}));
+        signal.throwIfAborted();
+        if (!result?.trim()) throw Error("Le navigateur a renvoyé un texte vide.");
+        parts[j] = parts[j].replace(text, () => result.trim());
+      }
+      row.write(parts.join(""));
+    }
+  } finally {
+    translator.destroy?.();
+  }
 }
 
 function editTranslation(code) {
@@ -462,85 +590,205 @@ function editTranslation(code) {
   if (!src.slides.length) return toast("Ajoute un slide avant de traduire.", true);
   const key = JSON.stringify(src);
   const saved = state.translations?.[code];
-  const body = modal(`<h3>Script · ${esc(LANGS[code])}</h3>
-    <p class="hint">Modifie le texte à la main ou préremplis les champs. La traduction du navigateur est gratuite si disponible et peut télécharger un modèle.</p>
-    <div class="row"><button class="btn local">Navigateur · gratuit</button>
-    <button class="btn online">IA configurée · crédits possibles</button></div>
-    <p role="status"></p><form><div class="translation-fields"></div>
-    <button class="btn primary">Enregistrer cette version</button></form>`);
-  const status = $('[role="status"]', body), form = $("form", body);
-  const fields = $(".translation-fields", body);
-  let version;
-  function populate(data) {
-    version = structuredClone(src);
-    fields.replaceChildren();
-    function field(original, target, translated, name, label) {
-      const value = original[name] || "";
-      const el = document.createElement("label");
-      el.className = "field";
-      el.innerHTML = `<b>${esc(label)}</b><span class="muted small">${esc(value)}</span><textarea rows="${name === "text" ? 4 : 2}"></textarea>`;
+  const oldSource = saved ? JSON.parse(saved.key) : null;
+  const version = structuredClone(src);
+  version.hashtags = saved?.script.hashtags ?? src.hashtags;
+  const body = modal(`<form class="translation">
+    <header>
+      <h3>Script · ${esc(LANGS[src.lang])} → ${esc(LANGS[code])}</h3>
+      <div class="row">
+        <select aria-label="Moteur de traduction">
+          <option value="local">Navigateur · gratuit</option>
+          <option value="ai">IA configurée · crédits possibles</option>
+        </select>
+        <button type="button" class="btn primary all">Tout traduire</button>
+        <button type="button" class="btn changed">Champs modifiés</button>
+        <button type="button" class="btn stop hidden">Annuler</button>
+      </div>
+      <details><summary>Lexique · ${esc(LANGS[code])}</summary><textarea class="dictionary" maxlength="2000" rows="2" placeholder="Un remplacement par ligne, par exemple Tananarive=Antananarivo"></textarea>
+        <p class="hint">Appliqué aux nouvelles traductions. Enregistre la version pour conserver le lexique.</p></details>
+      <div role="status"></div>
+    </header>
+    <div class="translation-fields"></div>
+    <footer class="row"><span class="hint">Les champs non traduits restent dans la langue source.</span>
+      <button class="btn primary">Enregistrer cette version</button></footer>
+  </form>`);
+  const form = $("form", body), status = $('[role="status"]', body);
+  const engine = $("select", form), stop = $(".stop", form);
+  const dictionary = $(".dictionary",form);
+  dictionary.value = saved?.dictionary || "";
+  const rows = [];
+  let active;
+  function report(message, error = false) {
+    status.textContent = message;
+    status.classList.toggle("error", error);
+  }
+  function help() {
+    report(engine.value === "local" ? "Le navigateur peut télécharger un modèle au premier usage."
+      : "L’IA reçoit les champs sélectionnés et peut consommer des crédits.");
+  }
+  api("/api/local-models").then(models => {
+    for (const model of models) engine.add(new Option("Ollama · " + model, "ollama:" + model));
+    if (!models.length) engine.add(new Option("Ollama · serveur à démarrer", "offline"));
+  }).catch(() => {});
+  engine.onchange = () => {
+    if (engine.value === "offline") return report("Lance Ollama avec un modèle installé puis rouvre la traduction.",true);
+    if (engine.value.startsWith("ollama:")) return report("Modèle Ollama sur cet ordinateur. Vérifie le sens et les noms, surtout en malgache.");
+    help();
+  };
+  help();
+  if (saved && saved.key !== key) report("Le script source a changé. Vérifie chaque slide avant d’enregistrer.", true);
+
+  function section(title, labels, index) {
+    const slide = index !== undefined;
+    const original = slide ? src.slides[index] : src;
+    const target = slide ? version.slides[index] : version;
+    const priorIndex = saved?.ids ? saved.ids.indexOf(state.slides[index]?.id) : index;
+    const previous = slide ? saved?.script.slides[priorIndex] : saved?.script;
+    const before = slide ? oldSource?.slides[priorIndex] : oldSource;
+    const group = document.createElement("section");
+    group.innerHTML = `<div class="row"><strong>${esc(title)}</strong>
+      <button type="button" class="btn tiny">Traduire la section</button></div>`;
+    $(".translation-fields", form).append(group);
+    const selected = [];
+    for (const [name, label] of Object.entries(labels)) {
+      const source = original[name] || "";
+      const el = document.createElement("div");
+      el.className = "translation-field";
+      el.innerHTML = `<div><b>${label}</b><div class="original"></div></div>
+        <textarea aria-label="${esc(title)} · ${label} · ${esc(LANGS[code])}" rows="${name === "text" ? 3 : 1}"></textarea>`;
+      group.append(el);
       const input = $("textarea", el);
-      input.value = target[name] = translated?.[name] ?? value;
-      input.required = !!value.trim();
+      input.value = target[name] = previous?.[name] ?? source;
       input.oninput = () => { target[name] = input.value.trim(); };
-      fields.append(el);
-    }
-    if (data?.hashtags) version.hashtags = data.hashtags;
-    for (const [k,label] of Object.entries({title:"Titre",hook:"Accroche",youtube_title:"Titre YouTube",description:"Description"}))
-      field(src, version, data, k, label);
-    src.slides.forEach((slide,i) => {
-      for (const [k,label] of Object.entries({title:"Titre",text:"Narration",highlight:"Mise en avant"}))
-        field(slide, version.slides[i], data?.slides?.[i], k, `Slide ${i+1} · ${label}`);
-    });
-    field(src, version, data, "outro_title", "Fin · titre");
-    field(src, version, data, "outro_subtitle", "Fin · sous-titre");
-  }
-  populate(saved?.script);
-  if (saved && saved.key !== key) status.textContent = "Le script source a changé. Vérifie chaque slide avant d’enregistrer.";
-  async function fill(local) {
-    if ((saved || form.dataset.dirty) && !window.confirm("Remplacer les textes affichés par une nouvelle traduction ?")) return;
-    status.textContent = "Traduction en cours…";
-    $$("button, textarea", body).forEach(el => el.disabled = true);
-    let translator;
-    try {
-      if (!local) {
-        populate(await postJSON("/api/translate", {...payload(), target:code}));
-      } else {
-        if (!window.Translator) throw Error("Traduction locale indisponible dans ce navigateur. Tu peux saisir le texte manuellement.");
-        translator = await window.Translator.create({sourceLanguage:src.lang, targetLanguage:code});
-        const result = structuredClone(src);
-        for (const obj of [result, ...result.slides]) {
-          for (const [k,v] of Object.entries(obj)) {
-            if (k === "lang" || typeof v !== "string" || !v.trim()) continue;
-            const parts = v.split(/(\[[^\]]+\])/g);
-            for (let i=0; i<parts.length; i+=2) {
-              if (parts[i].trim()) parts[i] = parts[i].replace(parts[i].trim(), await translator.translate(parts[i].trim()));
-            }
-            obj[k] = parts.join("");
-          }
-        }
-        populate(result);
+      input.required = Boolean(source.trim());
+      const display = $(".original", el);
+      if (!input.required) {
+        display.textContent = "Source vide";
+        input.placeholder = "Facultatif";
+        continue;
       }
-      status.textContent = "Relis la traduction puis enregistre-la.";
-      form.dataset.dirty = "1";
-    } catch (err) { status.textContent = err.message; }
-    finally {
-      translator?.destroy();
-      $$("button, textarea", body).forEach(el => el.disabled = false);
+      const changed = Boolean(saved && source !== before?.[name]);
+      const flag = document.createElement("small");
+      flag.textContent = changed ? " · À revoir" : (input.value === source ? " · Source" : " · Traduit");
+      $("b",el).append(flag);
+      input.addEventListener("input", () => { flag.textContent = " · Modifié"; });
+      const listen = document.createElement("button");
+      listen.className = "btn tiny ghost";
+      listen.type = "button";
+      listen.textContent = "▶ Écouter";
+      listen.onclick = () => {
+        const voice = state.options.language_voices?.[code] || compatibleVoices(code).find(v=>!v.manual)?.name;
+        if (!voice) return report("Choisis une voix compatible pour cette langue.",true);
+        if (META.voices.find(g=>g.engine==="elevenlabs")?.voices.some(v=>v.name===voice) && !confirm("Écouter avec ElevenLabs peut utiliser des crédits. Continuer ?")) return;
+        playVoice(voice,listen,input.value);
+      };
+      $("b",el).after(listen);
+      const row = {source, changed, name, label:title + " · " + label, index, input,
+        write(value) {
+          input.value = applyDictionary(value,dictionary.value);
+          input.oninput();
+          flag.textContent = input.value.trim() === source.trim() ? " · Identique" : " · Traduit";
+        }};
+      selected.push(row);
+      rows.push(row);
+      const lines = source.split("\n");
+      lines.forEach((line, n) => {
+        const lineEl = document.createElement("div");
+        lineEl.textContent = line;
+        display.append(lineEl);
+        if (!line.trim()) return;
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "btn tiny ghost";
+        button.textContent = lines.length === 1 ? "Traduire" : "Traduire la ligne " + (n+1);
+        lineEl.append(button);
+        button.onclick = () => {
+          if (lines.length === 1) return fill([row]);
+          const values = input.value.split("\n");
+          if (values.length !== lines.length) return report("Rétablis le même nombre de lignes que la source ou traduis la section.", true);
+          fill([{...row, source:line, current:values[n], write(value) {
+            values[n] = applyDictionary(value.replace(/\n/g, " "),dictionary.value);
+            input.value = values.join("\n");
+            input.oninput();
+            flag.textContent = " · Ligne traduite";
+          }}]);
+        };
+      });
+    }
+    const button = $("button", group);
+    button.classList.toggle("hidden", !selected.length);
+    button.onclick = () => fill(selected);
+  }
+  section("Présentation", {title:"Titre", hook:"Accroche", youtube_title:"Titre YouTube", description:"Description"});
+  src.slides.forEach((_, i) => section(`Slide ${i+1}`, {title:"Titre", text:"Narration", highlight:"Mise en avant"}, i));
+  section("Fin", {outro_title:"Titre", outro_subtitle:"Sous-titre"});
+
+  function cancel() { active?.abort(Error("Traduction annulée.")); }
+  stop.onclick = cancel;
+  body.addEventListener("dismiss", cancel, {once:true});
+  $(".all", form).onclick = () => fill(rows);
+  const changed = rows.filter(r=>r.changed);
+  $(".changed",form).classList.toggle("hidden", !changed.length);
+  $(".changed",form).onclick = () => fill(changed);
+  async function fill(selected) {
+    if (active || !selected.length) return;
+    if (engine.value === "offline") return engine.onchange();
+    const all = selected === rows;
+    if (selected.some(r => (r.current ?? r.input.value) !== r.source) &&
+        !window.confirm("Remplacer les modifications dans les textes sélectionnés ?")) return;
+    const job = active = new AbortController();
+    const controls = $$("button:not(.stop), textarea, select", form);
+    controls.forEach(el => el.disabled = true);
+    stop.classList.remove("hidden");
+    try {
+      if (engine.value === "local") {
+        await browserTranslation({sourceLanguage:src.lang, targetLanguage:code}, selected, job, report);
+        if (all) version.hashtags = src.hashtags;
+      } else {
+        const local = engine.value.startsWith("ollama:");
+        const full = all && !local;
+        const groups = new Map();
+        for (const row of selected) {
+          const key = full ? "all" : row.index ?? "meta";
+          if (!groups.has(key)) groups.set(key, []);
+          groups.get(key).push(row);
+        }
+        let n = 0;
+        for (const group of groups.values()) {
+          report(`Traduction par ${local ? "Ollama" : "l’IA"} · ${++n}/${groups.size}`);
+          const request = full ? {...payload(), target:code} : {lang:src.lang, target:code,
+            fields:Object.fromEntries(group.map(r => [r.name, r.source]))};
+          if (local) request.local_model = engine.value.slice(7);
+          const data = await translationStep(job, 180000, () => api("/api/translate", {
+            method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(request), signal:job.signal
+          }));
+          job.signal.throwIfAborted();
+          const values = group.map(r => full && r.index !== undefined ? data.slides[r.index][r.name] : data[r.name]);
+          if (values.some(v => !v?.trim())) throw Error("Traduction incomplète.");
+          group.forEach((r,i) => r.write(values[i]));
+          if (full) version.hashtags = data.hashtags ?? src.hashtags;
+        }
+      }
+      report("Traduction terminée. Relis le texte puis enregistre la version.");
+    } catch (err) {
+      report(err.message || "La traduction a échoué. Réessaie ou change de moteur.", true);
+    } finally {
+      active = null;
+      controls.forEach(el => el.disabled = false);
+      stop.classList.add("hidden");
     }
   }
-  $(".local", body).onclick = () => fill(true);
-  $(".online", body).onclick = () => fill(false);
-  form.oninput = () => { form.dataset.dirty = "1"; };
   form.onsubmit = e => {
     e.preventDefault();
-    for (const input of $$("textarea[required]", form)) {
+    if (active) return;
+    for (const {input} of rows) {
       if (input.value.trim()) continue;
       input.focus();
-      status.textContent = "Complète les champs qui contiennent du texte dans le script source.";
+      report("Complète les champs qui contiennent du texte dans le script source.", true);
       return;
     }
-    (state.translations ??= {})[code] = {key, script:version};
+    (state.translations ??= {})[code] = {key, dictionary:dictionary.value, script:version, ids:state.slides.map(s=>s.id)};
     saveDraft();
     closeModal();
     syncLanguages();
@@ -578,7 +826,8 @@ function languageOptions(root, source, opts, history = false) {
     };
     $(".selected-languages", root).innerHTML = langs.map(c => `<button type="button" class="active" data-lang="${c}">${esc(LANGS[c])} ×</button>`).join("");
     if (!history) $(".edit-languages", root).innerHTML = [main,...langs].filter(c => c !== source).map(c =>
-      `<button type="button" data-edit="${c}">${state.translations?.[c] ? "✓ " : ""}Éditer · ${esc(LANGS[c])}</button>`).join("");
+      `<button type="button" data-edit="${esc(c)}">${state.translations?.[c] ? "✓ " : ""}Éditer · ${esc(LANGS[c])}</button>`).join("");
+    if (!history) $("#batch-translate").classList.toggle("hidden",![main,...langs].some(c=>c!==source && !state.translations?.[c]));
     opts.languages = langs;
     opts.language_mode = select.value;
     select.parentElement.classList.toggle("hidden", !langs.length);
@@ -594,7 +843,7 @@ function languageOptions(root, source, opts, history = false) {
     alerts.replaceChildren();
     for (const code of spoken) {
       const available = compatibleVoices(code);
-      if (!available.some(v => !v.manual)) {
+      if (!available.some(v => !v.manual) && !(code===source && !history && state.slides.length && state.slides.every(s=>s.recording || s.voice || !cleanText(s.text)))) {
         const btn = document.createElement("button");
         btn.className = "btn tiny ghost voice-needed";
         btn.textContent = available.length ? `${langLabel(code)} · choix manuel · Catalogue` : `${langLabel(code)} · Installer une voix →`;
@@ -690,6 +939,12 @@ function translateEntry(entry) {
   };
 }
 
+const studioOptions = ["pitch","music_track","speed","slide_tail","pronunciation","ticker","outro_title","outro_subtitle"];
+for (const key of studioOptions) $("#" + key).oninput = e => {
+  state.options[key] = ["pitch","speed","slide_tail"].includes(key) ? Number(e.target.value) : e.target.value;
+  saveDraft();
+};
+
 function buildSettings() {
   for (const code of META.languages.sort((a,b) => langLabel(a).localeCompare(langLabel(b), "fr")))
     LANGS[code] = langLabel(code);
@@ -699,14 +954,15 @@ function buildSettings() {
   newsLang.value = current || "fr";
   const d = META.defaults;
   const o = state.options;
-  for (const k of ["mode", "theme", "transitions", "text_style", "resolution", "music_volume", "renderer", "voice_mode", "cover", ...BOOL_OPTS]) if (o[k] === undefined) o[k] = d[k];
+  for (const k of ["mode", "theme", "transitions", "text_style", "resolution", "music_volume", "renderer", "voice_mode", "cover", ...studioOptions, ...BOOL_OPTS]) if (o[k] === undefined) o[k] = d[k];
+  if (o.seed == null) o.seed = Math.floor(Math.random()*1000000);
   if (o.translate === undefined) o.translate = "";
   if (o.renderer === "hyperframes" && !META.hyperframes.ok) o.renderer = "ffmpeg";
   if (!o.formats) o.formats = [...d.formats];
   if (o.voice === undefined) o.voice = "";
 
   $("#transitions").innerHTML = `<option value="random">Aléatoires</option><option value="none">Aucune (coupe sèche)</option>` +
-    META.transitions.map((t) => `<option value="${t}">${t}</option>`).join("");
+    META.transitions.map((t) => `<option value="${t}">${esc(transitionLabel(t))}</option>`).join("");
 
   $("#themes").innerHTML = META.themes.map((t) => `<button class="theme" data-value="${t.key}">
     <div class="sw" style="background:${t.bg}">${t.colors.map((c) => `<i style="background:${c}"></i>`).join("")}</div><b>${esc(t.name)}</b></button>`).join("");
@@ -716,6 +972,7 @@ function buildSettings() {
 
 function syncSettings() {
   syncLanguages();
+  syncBrand();
   const o = state.options;
   $$("#mode button").forEach((b) => b.classList.toggle("active", b.dataset.value === o.mode));
   $$("#renderer button").forEach((b) => b.classList.toggle("active", b.dataset.value === o.renderer));
@@ -725,7 +982,7 @@ function syncSettings() {
   $$("[data-only=hf]").forEach((el) => el.classList.toggle("hidden", o.renderer !== "hyperframes"));
   $$("#formats button").forEach((b) => b.classList.toggle("active", o.formats.includes(b.dataset.value)));
   $$("#themes .theme").forEach((b) => b.classList.toggle("active", b.dataset.value === o.theme));
-  for (const k of ["transitions", "text_style", "resolution", "music_volume", "voice_mode", "translate", "cover"]) $("#" + k).value = o[k] ?? "";
+  for (const k of ["transitions", "text_style", "resolution", "music_volume", "voice_mode", "translate", "cover", ...studioOptions]) $("#" + k).value = o[k] ?? "";
   const gen = (META.image_gen || []).filter((w) => w.enabled && w.available);
   $("#opts-hint").textContent = (o.ai_images || o.cover === "ai")
     ? (gen.length ? `Images générées par : ${gen.map((w) => w.label.split(" (")[0]).join(", puis ")}.${gen[0].name === "pollinations" ? " Pollinations gratuit : compte 45 s par image." : ""}`
@@ -774,24 +1031,31 @@ $("#themes").addEventListener("click", (e) => {
   $("#" + k).addEventListener("input", (e) => {
     state.options[k] = k === "resolution" ? +e.target.value : k === "music_volume" ? +e.target.value : e.target.value;
     if (k === "translate") syncSettings();
+    if (k==="voice_mode" && state.options.voice_mode==="per_slide") state.options.voice="";
+    if (k==="voice" && state.options.voice && state.options.voice_mode==="per_slide") state.options.voice_mode="per_video";
     saveDraft();
     if (k === "voice" || k === "voice_mode" || k === "cover") syncSettings();
   }));
-BOOL_OPTS.forEach((k) => $("#" + k).addEventListener("change", (e) => { state.options[k] = e.target.checked; syncSettings(); saveDraft(); }));
+BOOL_OPTS.forEach((k) => $("#" + k).addEventListener("change", (e) => { state.options[k] = e.target.checked;
+  if (k==="karaoke" && e.target.checked) state.options.subtitles=true;
+  if (k==="subtitles" && !e.target.checked) state.options.karaoke=false;
+  syncSettings(); saveDraft(); }));
 
 // écouter une voix
-async function playVoice(name, btn) {
+async function playVoice(name, btn, text) {
   if (!name) return toast("Choisis une voix précise pour l'écouter");
   const old = btn.textContent;
   btn.textContent = "…";
   btn.disabled = true;
   try {
-    const r = await fetch("/api/preview-voice", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name }) });
+    const r = await fetch("/api/preview-voice", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name, text, ...(text ? {pronunciation:state.options.pronunciation, speed:state.options.speed, pitch:state.options.pitch} : {}) }) });
     if (!r.ok) throw new Error((await r.json()).error || "Erreur");
-    const player = $("#audio-player");
+    if (!btn.isConnected) return;
+    const player = (text && $("#listen-player")) || $("#audio-player");
     if (player.src.startsWith("blob:")) URL.revokeObjectURL(player.src);
     player.src = URL.createObjectURL(await r.blob());
     await player.play();
+
   } catch (e) { toast(e.message, true); }
   btn.textContent = old;
   btn.disabled = false;
@@ -811,24 +1075,24 @@ function payload() {
   return {
     title: state.title, hashtags: state.hashtags, hook: state.hook, youtube_title: state.youtube_title,
     sources: state.sources, lang: state.lang, description: state.description || "",
-    slides: state.slides.map(({ text, title, duration, image_prompt, media, highlight, voice, image_credit, sources, cover }) =>
-      ({ text, title, duration, image_prompt, media, highlight, voice, image_credit, sources, cover })),
+    slides: state.slides.map(({ text, title, duration, image_prompt, media, highlight, voice, image_credit, sources, graphic, transition, motion, recording, extras, cover }) =>
+      ({ text, title, duration, image_prompt, media, highlight, voice, image_credit, sources, graphic, transition, motion, recording, extras, cover })),
     options: renderOptions(),
   };
 }
 
-function missingVoice(source, opts, preview = false) {
+function missingVoice(source, opts, preview = false, slides = null) {
   const main = opts.translate || source;
   const extra = preview || opts.language_mode === "subtitles" ? [] : (opts.languages || []);
-  return [main,...extra].find(code => !compatibleVoices(code).some(v => !v.manual ||
+  return [main,...extra].find(code => !(slides && source === code && slides.every(s=>s.recording || s.voice || !cleanText(s.text))) && !compatibleVoices(code).some(v => !v.manual ||
     v.name === opts.language_voices?.[code] || (code === source && opts.voice === v.name)));
 }
 
-async function generate(preview) {
+async function generate(preview, onJob = startJob) {
   if (!state.slides.length) return toast("Ajoute au moins un slide", true);
   const body = payload();
   if (body.options.mode === "voice" && body.slides.some(s => cleanText(s.text))) {
-    const missing = missingVoice(body.lang || "fr",body.options,preview);
+    const missing = missingVoice(body.lang || "fr",body.options,preview,body.slides);
     if (missing) return toast(`Choisis une voix en ${langLabel(missing)} ou installe-la dans Réglages → Voix.`,true);
   }
   const targets = [body.options.translate || body.lang, ...(preview ? [] : body.options.languages || [])];
@@ -849,7 +1113,7 @@ async function generate(preview) {
     "Générer les versions sélectionnées ? La synthèse vocale peut consommer des crédits.", "Générer"))) return;
   try {
     const { job } = await postJSON("/api/render", body);
-    startJob(job);
+    await onJob(job);
   } catch (e) { toast(e.message, true); }
 }
 $("#btn-generate").addEventListener("click", () => generate(false));
@@ -1053,7 +1317,7 @@ async function editEntry(entry) {
   try {
     const data = await api(`/api/history/${entry.id}/project`);
     applyImport(data);
-    Object.assign(state.options, data.options || {}, {translate: "", languages: [], voice: ""});
+    Object.assign(state.options, {typography:{},voice:""}, data.options || {}, {translate: "", languages: []});
     syncSettings();
     saveDraft();
     showTab("create");
@@ -1239,9 +1503,15 @@ async function openKit(entry) {
 }
 
 async function followJob(id, onTick) {
+  let failures=0;
   for (;;) {
     let j;
-    try { j = await api(`/api/jobs/${id}`); } catch { await new Promise((r) => setTimeout(r, 1500)); continue; }
+    try { j = await api(`/api/jobs/${id}`); failures=0; }
+    catch (err) {
+      if (++failures>4) throw Error("Suivi interrompu. Vérifie le serveur et la file des productions.");
+      await new Promise(r=>setTimeout(r,1500));
+      continue;
+    }
     onTick && onTick(j);
     if (j.status === "done") return j;
     if (j.status === "error") throw new Error(j.error);
@@ -1253,6 +1523,10 @@ async function followJob(id, onTick) {
 let newsTopic = null;
 function buildNews() {
   if (!META) return;
+  const count = $("#news-stories");
+  if (count.options.length === 1) {
+    for (let n=1; n<=META.story_limit; n++) count.add(new Option(n,n));
+  }
   if (!newsTopic && META.topics.length) newsTopic = (META.topics.find((t) => t.key === "tech_ia") || META.topics[0]).key;
   $("#topics").innerHTML = META.topics.map((t) => `<button class="topic ${t.key === newsTopic && !$("#news-subject").value.trim() ? "active" : ""}" data-key="${t.key}">
     <b>${esc(t.name)}</b><span class="muted small">${esc(t.description)}</span><span class="muted small">${t.feeds} sources</span></button>`).join("");
@@ -1271,10 +1545,8 @@ $("#topics").addEventListener("click", (e) => {
 });
 $("#news-subject").addEventListener("input", () => $$("#topics .topic").forEach((b) => b.classList.toggle("active", !$("#news-subject").value.trim() && b.dataset.key === newsTopic)));
 
-async function runNews(auto) {
+function newsSettings(auto) {
   const subject = $("#news-subject").value.trim();
-  if (!subject && !newsTopic) return toast("Choisis un thème", true);
-  if (!auto && state.slides.length && !(await confirmBox("Le script remplacera les slides actuels de l'onglet Créer. Continuer ?", "Continuer"))) return;
   const body = {
     topic: newsTopic, subject, hours: +$("#news-hours").value, stories: +$("#news-stories").value || null,
     simple: $("#news-simple").checked, images: $("#news-images").value, lang: $("#news-lang").value, search: $("#news-search").checked,
@@ -1285,6 +1557,18 @@ async function runNews(auto) {
   delete body.options.language_mode;
   delete body.options.language_voices;
   delete body.options.translate;
+  body.style = $("#news-style").value;
+  body.seconds = +$("#news-seconds").value;
+  return body;
+}
+
+async function runNews(auto) {
+  const subject = $("#news-subject").value.trim();
+  if (!subject && !newsTopic) return toast("Choisis un thème", true);
+  if (!auto && state.slides.length && !(await confirmBox("Le script remplacera les slides actuels de l'onglet Créer. Continuer ?", "Continuer"))) return;
+  const body = newsSettings(auto);
+  const ids = $$("#feed input:checked").map(el=>Number(el.value));
+  if (ids.length) body.selection = {token:$("#feed").dataset.token,ids};
   $("#news-script").disabled = $("#news-auto").disabled = true;
   $("#news-progress").classList.remove("hidden");
   try {
@@ -1812,7 +2096,7 @@ $("#modal-close").addEventListener("click", closeModal);
 $("#modal").addEventListener("click", (e) => { if (e.target.id === "modal") closeModal(); });
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeModal(); });
 
-(async function init() {
+document.addEventListener("DOMContentLoaded", async function init() {
   try {
     const saved = JSON.parse(localStorage.getItem(DRAFT_KEY) || "null");
     if (saved && Array.isArray(saved.slides)) state = { ...state, ...saved, options: saved.options || {} };
@@ -1822,7 +2106,9 @@ document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeModal
   syncHeader();
   renderSlides();
   refreshStatus();
-})();
+  startStudio();
+  if ($("#tab-cut").classList.contains("active")) montage.tab("cut");
+});
 
 const settingsPanel = $(".panel");
 new ResizeObserver(() => {

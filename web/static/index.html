@@ -12,20 +12,61 @@
 <header class="topbar">
   <div class="brand"><span class="brand-mark" aria-hidden="true"></span>Actucast</div>
   <nav class="tabs" aria-label="Sections">
+    <button class="tab-btn" data-tab="studio">Accueil · Projets</button>
     <button class="tab-btn" data-tab="news">Actu auto</button>
     <button class="tab-btn active" data-tab="create">Créer</button>
+    <button class="tab-btn" data-tab="cut">Montage</button>
     <button class="tab-btn" data-tab="history">Mes vidéos</button>
     <button class="tab-btn" data-tab="settings">Réglages</button>
   </nav>
+  <details class="tools-nav" id="tools-nav"><summary>Outils</summary>
+    <div>
+      <button data-jump="cut">Montage et timeline</button>
+      <button data-jump="languages">Traductions</button>
+      <button data-jump="voices">Voix et audio</button>
+      <button data-jump="media">Médiathèque</button>
+      <button data-jump="brand">Identité visuelle</button>
+      <button data-jump="planning">Automatisation</button>
+      <button data-jump="usage">Budget et crédits</button>
+    </div>
+  </details>
   <div class="topbar-right" id="engine-status" title="Moteurs de voix"></div>
 </header>
 
 <main>
+  <section class="tab-page" id="tab-studio">
+    <div class="chyron"><h1>Mon studio</h1><p id="disk-info"></p></div>
+    <div class="studio-actions">
+      <button class="btn primary" id="project-new">Nouveau projet</button>
+      <button class="btn" id="project-copy">Copier le projet actif</button>
+      <label class="btn">Importer une archive<input type="file" id="project-import" accept=".zip" hidden></label>
+      <button class="btn" id="library">Médiathèque</button>
+      <button class="btn ghost" id="alerts">Notifications</button>
+      <button class="btn ghost" id="refresh-dashboard">Actualiser</button>
+    </div>
+    <div class="layout"><div><h2>Mes projets</h2>
+      <input type="search" id="project-search" placeholder="Rechercher un projet, une chaîne ou un dossier">
+      <div id="projects"></div></div>
+      <aside><h2>Budget du projet actif</h2>
+      <label class="field">Tarif voix pour 1 000 caractères (devise au choix)<input type="number" min="0" step="any" placeholder="Facultatif" id="voice-rate"></label>
+      <p class="hint" id="cost"></p>
+      <button class="btn tiny" id="refresh-credits">Consulter mon solde ElevenLabs</button>
+      <p class="hint" id="account-credits" role="status"></p>
+      <h2>Productions</h2><div id="queue"></div><div id="schedules"></div></aside></div>
+  </section>
   <!-- ============================== CRÉER ============================== -->
   <section class="tab-page active" id="tab-create">
     <div class="chyron"><h1>Créer</h1><p>Tes images et tes textes, un slide par sujet. La voix, la musique et le montage sont faits pour toi.</p></div>
     <div class="layout">
       <div class="editor">
+        <div class="studio-actions">
+          <input id="folder" maxlength="100" placeholder="Chaîne / dossier" aria-label="Chaîne ou dossier">
+          <button class="btn tiny primary" id="cut-link">Montage · Timeline</button>
+          <button class="btn tiny" id="project-save">Enregistrer</button>
+          <button class="btn tiny" id="undo">↶ Annuler</button>
+          <button class="btn tiny" id="redo">↷ Rétablir</button>
+          <span id="save-status" class="hint" role="status"></span>
+        </div>
         <div class="editor-head">
           <input id="video-title" class="title-input" placeholder="Titre de la vidéo" aria-label="Titre de la vidéo (affiché dans l'intro)">
           <div class="toolbar">
@@ -52,6 +93,7 @@
           <span class="muted small">Un slide par fichier, dans l'ordre. Tu pourras les réordonner en glissant les cartes.</span>
         </label>
 
+        <div id="timeline" aria-label="Chronologie estimée"></div>
         <div id="slides" class="slides"></div>
 
         <div class="slides-foot">
@@ -108,14 +150,23 @@
             </div>
           </div>
 
-          <div class="console-group">
-            <div class="field"><label for="script-lang">Langue du script</label><select id="script-lang"></select></div>
+          <div class="console-group" id="translations-panel">
+            <h3>Traductions</h3>
+            <div class="field"><label for="script-lang">Langue du script</label><div class="row"><select id="script-lang"></select><button class="btn tiny" id="detect-lang">Détecter</button></div></div>
             <div class="field"><label for="translate">Langue principale</label><select id="translate"></select></div>
             <div id="language-options"></div>
+            <details id="local-translation"><summary>Modèles de traduction locaux</summary>
+              <p class="hint">Pour le navigateur, le modèle se télécharge au premier usage si la langue est disponible. Pour Ollama, indique le nom exact d’un modèle du catalogue local ou à télécharger.</p>
+              <div class="row"><input id="ollama-model" aria-label="Modèle Ollama" placeholder="Nom du modèle et version"><button class="btn tiny" id="ollama-pull">Télécharger</button></div>
+              <p class="hint" id="ollama-info" role="status"></p>
+            </details>
+            <button id="batch-translate" class="btn tiny hidden">Préparer les langues manquantes</button>
           </div>
 
           <details class="console-group more">
             <summary>Plus de réglages</summary>
+            <button id="text-settings" class="btn">Polices, tailles et couleurs</button>
+            <p class="hint" id="effect-info"></p>
             <div class="grid2">
               <div class="field"><label for="transitions">Transitions</label><select id="transitions"></select></div>
               <div class="field"><label for="text_style">Texte à l'écran</label>
@@ -126,6 +177,18 @@
                 <select id="cover"><option value="mosaic">Mosaïque des sujets</option><option value="summary">Sommaire (liste numérotée)</option><option value="first">Image du 1er sujet</option><option value="ai">Image générée par IA</option><option value="none">Fond du thème</option></select></div>
 
             </div>
+            <div class="grid2">
+              <label class="field">Débit vocal<select id="speed"><option value="0.75">0,75×</option><option value="0.9">0,9×</option><option value="1">Normal</option><option value="1.1">1,1×</option><option value="1.25">1,25×</option><option value="1.5">1,5×</option></select></label>
+              <label class="field">Pause après narration (s)<input type="number" id="slide_tail" min="0" max="10" step="0.1"></label>
+            </div>
+            <label class="field">Hauteur de la synthèse (demi-tons)<select id="pitch"><option>-3</option><option>-2</option><option>-1</option><option value="0">Naturelle</option><option>1</option><option>2</option><option>3</option></select></label>
+            <label class="field">Musique du projet<select id="music_track"></select></label>
+            <div class="studio-actions"><span id="current-logo"></span><label class="btn tiny">Logo du projet<input type="file" id="brand-logo" accept="image/*" hidden></label>
+              <button class="btn tiny" id="brand-reset">Logo global</button><button class="btn tiny" id="brand-none">Sans logo</button></div>
+            <label class="field">Prononciation · un mot par ligne<textarea id="pronunciation" maxlength="2500" placeholder="IA=intelligence artificielle"></textarea></label>
+            <label class="field">Bandeau défilant · FFmpeg<input id="ticker" maxlength="180" placeholder="Actualités du jour"></label>
+            <label class="field">Titre de fin<input id="outro_title" maxlength="150"></label>
+            <label class="field">Sous-titre de fin<input id="outro_subtitle" maxlength="200"></label>
             <div class="field"><label for="music_volume">Volume de la musique</label><input type="range" id="music_volume" min="0.05" max="0.8" step="0.05"></div>
             <div class="toggles">
               <label class="toggle" data-only="voice"><input type="checkbox" id="karaoke"><span></span>Karaoké mot par mot</label>
@@ -136,7 +199,7 @@
               <label class="toggle"><input type="checkbox" id="slide_titles"><span></span>Bandeaux titres</label>
               <label class="toggle"><input type="checkbox" id="ken_burns"><span></span>Zoom lent</label>
               <label class="toggle"><input type="checkbox" id="progress_bar"><span></span>Barre de progression</label>
-              <label class="toggle" data-only="hf"><input type="checkbox" id="highlights"><span></span>Chiffres clés animés</label>
+              <label class="toggle"><input type="checkbox" id="highlights"><span></span>Mises en avant animées</label>
               <label class="toggle"><input type="checkbox" id="hook"><span></span>Accroche en 9:16</label>
               <label class="toggle" id="ai-toggle" title="Pour chaque slide sans image, une image est générée à partir de sa description (Réglages → Images)"><input type="checkbox" id="ai_images"><span></span>Générer les images manquantes</label>
             </div>
@@ -166,6 +229,75 @@
     </div>
   </section>
 
+  <section class="tab-page" id="tab-cut">
+    <div class="cut-head">
+      <h1>Montage</h1><strong id="cut-name"></strong>
+      <button class="btn" id="cut-style">Polices et couleurs</button>
+      <button class="btn ghost" id="cut-back">Script</button>
+      <button class="btn" id="cut-undo">↶ Annuler</button><button class="btn" id="cut-redo">↷ Rétablir</button>
+      <button class="btn" id="cut-render">Aperçu avec son</button><button class="btn primary" id="cut-export">Générer la vidéo</button>
+    </div>
+    <div id="cut-empty" class="console">
+      <h2>Commence ton montage</h2><p>Ajoute un slide ou ouvre un projet pour voir ses images, sa narration et sa chronologie.</p>
+      <div class="studio-actions"><button class="btn primary" id="cut-new">+ Slide texte</button>
+      <button class="btn" id="cut-open">Mes projets</button><button class="btn" id="cut-files">Importer des médias</button></div>
+    </div>
+    <div id="cut-work" class="hidden">
+      <div class="cut-grid">
+        <div class="cut-player">
+          <div class="cut-monitor"><div id="cut-stage"></div><video id="cut-film" class="hidden" playsinline></video></div>
+          <div class="cut-controls">
+            <button class="btn tiny" id="cut-prev" aria-label="Clip précédent">◀</button>
+            <button class="btn tiny primary" id="cut-play" aria-keyshortcuts="Space" title="Lecture / pause (Espace)">▶ Lire</button>
+            <button class="btn tiny" id="cut-next" aria-label="Clip suivant">▶</button>
+            <output id="cut-clock"></output>
+            <input id="cut-seek" type="range" aria-label="Position de lecture" min="0" step="0.01">
+            <button class="btn tiny" id="cut-sound" aria-pressed="false" title="Couper ou réactiver le son (M)">Son activé</button>
+            <button class="btn tiny" id="cut-full">Plein écran</button>
+          </div>
+        </div>
+        <aside class="console cut-inspect">
+          <div class="cut-controls"><h3 id="cut-selected"></h3>
+            <button id="cut-left" class="btn tiny" title="Déplacer à gauche">←</button>
+            <button id="cut-right" class="btn tiny" title="Déplacer à droite">→</button>
+            <button id="cut-copy" class="btn tiny">Dupliquer</button>
+            <button id="cut-delete" class="btn tiny danger" title="Retirer le slide" aria-label="Retirer le slide">✕</button>
+          </div>
+          <div class="grid2">
+            <label>Titre<input id="cut-title" maxlength="500"></label>
+            <div><label for="cut-highlight">Mise en avant</label><button id="cut-badge" class="badge-link">Style</button>
+              <input id="cut-highlight" placeholder="Ex. 67,3 %"></div>
+          </div>
+          <label>Narration<textarea id="cut-text" rows="3"></textarea></label>
+          <div class="grid2">
+            <label>Durée (s)<input id="cut-duration" type="number" min="0.5" max="3600" step="0.1" placeholder="Auto"></label>
+            <label>Transition sortante<select id="cut-trans"></select></label>
+          </div>
+          <div class="grid2">
+            <label>Animation de l’image<select id="cut-motion"><option value="">Du projet</option><option value="fixed">Fixe</option><option value="in">Zoom avant</option><option value="out">Zoom arrière</option></select></label>
+            <label>Voix du slide<select id="cut-voice"></select></label>
+          </div>
+          <div class="cut-controls"><button id="cut-test" class="btn tiny">▶ Voir la transition</button><small id="cut-effect"></small></div>
+          <div class="studio-actions">
+            <button id="cut-record" class="btn tiny">● Ma voix</button><button id="cut-listen" class="btn tiny">Écouter</button>
+            <button id="cut-preview" class="btn tiny">Aperçu du slide</button>
+            <button id="cut-replace" class="btn tiny">Choisir un fichier</button><button id="cut-media" class="btn tiny">Médiathèque</button><button id="cut-more" class="btn tiny">Détails du slide</button>
+          </div>
+        </aside>
+      </div>
+      <div class="cut-controls cut-caption">
+        <h2>Timeline</h2><button class="btn tiny" id="cut-add">+ Slide</button><button class="btn tiny" id="cut-import">+ Images et vidéos</button>
+        <label class="cut-option"><input id="cut-narrate" type="checkbox">Avec voix</label>
+        <label class="cut-option"><input id="cut-music" type="checkbox">Musique</label>
+        <label class="cut-option"><input id="cut-karaoke" type="checkbox">Karaoké</label>
+        <span class="hint" id="cut-info" role="status"></span>
+        <label>Zoom <input type="range" id="cut-zoom" min="6" max="60" value="6" aria-label="Zoom de la timeline"></label>
+      </div>
+      <div id="cut-scroll"><div id="cut-track"></div></div>
+      <p class="hint">Espace · lecture / pause &nbsp; M · son &nbsp; Ctrl + molette · zoom sur la timeline &nbsp; Double-clic sur le lecteur · plein écran. Glisse un clip pour le réordonner ou tire son bord droit pour ajuster sa durée. Une narration n’est jamais coupée.</p>
+    </div>
+  </section>
+
   <!-- ============================== ACTU AUTO ============================== -->
   <section class="tab-page" id="tab-news">
     <div class="chyron"><h1>Actu auto</h1><p>Actucast lit les nouvelles des dernières heures sur de vrais sites, écrit le script avec ses sources, puis fait la vidéo.</p></div>
@@ -178,12 +310,18 @@
           <div class="field"><label for="news-hours">Articles de moins de</label>
             <select id="news-hours"><option value="24">24 h</option><option value="48" selected>48 h</option><option value="72">3 jours</option><option value="168">7 jours</option></select></div>
           <div class="field"><label for="news-stories">Nombre de sujets</label>
-            <select id="news-stories"><option value="">Auto (3)</option><option>2</option><option>3</option><option>4</option><option>5</option></select></div>
+            <select id="news-stories"><option value="">Auto (3)</option></select></div>
           <div class="field"><label for="news-images">Images</label>
             <select id="news-images"><option value="source">Photos des articles</option><option value="ai">Générées par IA</option><option value="none">Fond du thème</option></select></div>
           <div class="field"><label for="news-lang">Langue du script</label>
             <select id="news-lang"><option value="fr">Français</option><option value="en">Anglais</option><option value="es">Espagnol</option></select></div>
         </div>
+        <div class="grid2">
+          <label class="field">Style de rédaction IA<select id="news-style"><option value="">Selon le thème</option><option>Journal télévisé</option><option>Documentaire</option><option>Récit dynamique</option><option>Résumé express</option></select></label>
+          <label class="field">Durée cible IA<select id="news-seconds"><option value="">Libre</option><option value="30">30 secondes</option><option value="60">1 minute</option><option value="180">3 minutes</option><option value="300">5 minutes</option></select></label>
+        </div>
+        <button class="btn" id="headlines">Voir et comparer les articles</button>
+        <div id="feed"></div>
         <label class="toggle"><input type="checkbox" id="news-simple"><span></span>Recherche et script sans IA · français</label>
         <label class="toggle"><input type="checkbox" id="news-search" checked><span></span>Recherche web en plus des sites</label>
         <div class="hint" id="writers-status"></div>
@@ -195,6 +333,11 @@
         <p class="hint">Tu relis et modifies le script dans Créer, puis tu génères.</p>
         <button class="btn primary big" id="news-auto">Tout faire automatiquement</button>
         <label class="toggle" id="news-publish-toggle"><input type="checkbox" id="news-publish"><span></span>Publier ensuite sur YouTube (non répertorié)</label>
+        <details id="news-schedule"><summary>Programmer une vidéo quotidienne</summary>
+          <p class="hint">Heure locale du serveur. ActuCast doit rester lancé. Un lancement manqué est repris dans la journée. Les sujets seront recherchés à chaque fois. Publication manuelle uniquement.</p>
+          <input type="time" id="program-hour" value="07:00" aria-label="Heure locale">
+          <button class="btn" id="program-add">Ajouter au programme</button>
+        </details>
         <div class="hidden" id="news-progress">
           <div class="progress-head"><b id="news-msg">…</b><span id="news-pct"></span></div>
           <div class="bar"><div id="news-bar"></div></div>
@@ -365,5 +508,10 @@
 <div class="toast hidden" id="toast" role="status"></div>
 <audio id="audio-player" hidden></audio>
 <script src="/static/app.js"></script>
+<script src="/static/studio.js"></script>
+<script src="/static/record.js"></script>
+<script src="/static/montage.js"></script>
+<script src="/static/typography.js"></script>
+<script src="/static/tools.js"></script>
 </body>
 </html>
